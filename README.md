@@ -86,8 +86,8 @@ rustwa
 ```
 
 `apt` installs the required libraries. You can also start **RustWA** from your
-application menu. The package is for x86_64 Linux with glibc 2.30 or newer
-(Ubuntu 20.04+, Debian 11+).
+application menu. The package is for x86_64 Linux with glibc 2.35 or newer
+(Ubuntu 22.04+, Debian 12+).
 
 ## Build and run
 

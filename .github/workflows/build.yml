@@ -13,34 +13,54 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Windows
-            os: windows-latest
-            artifact: rustwa-windows
-            path: target/release/rustwa.exe
-          - name: Linux
-            os: ubuntu-latest
-            artifact: rustwa-linux
-            path: target/release/rustwa
-
+  windows:
+    name: Windows
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build release
+        run: cargo build --release --locked
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustwa-windows
+          path: target/release/rustwa.exe
+          if-no-files-found: error
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    # Ubuntu 22.04 gives glibc 2.35, so the .deb also runs on Ubuntu 24.04,
+    # Debian 12/13 and other current distributions.
+    container: ubuntu:22.04
+    steps:
+      - name: Install git
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libx11-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libgl1-mesa-dev libasound2-dev libclang-dev clang nasm
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git
+
+      - uses: actions/checkout@v4
+
+      - name: Install build and test dependencies
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get install -y --no-install-recommends \
+            build-essential pkg-config libx11-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev libasound2-dev \
+            libclang-dev clang nasm libgl1-mesa-dri libegl1 ca-certificates \
+            curl git python3 xvfb libgl1 libegl1 libfontconfig1 libx11-6 \
+            libxcursor1 libxrandr2 libxi6 libwayland-client0 libwayland-egl1 \
+            libstdc++6 libasound2 libxkbcommon0 xdg-utils
+
+      - uses: dtolnay/rust-toolchain@stable
 
       - name: Test
         run: cargo test --locked
@@ -49,11 +69,9 @@ jobs:
         run: cargo build --release --locked
 
       - name: Build .deb package
-        if: runner.os == 'Linux'
         run: python3 packaging/build_deb.py --binary target/release/rustwa
 
       - name: Verify and smoke-test the .deb
-        if: runner.os == 'Linux'
         run: |
           set -euo pipefail
           DEB=$(ls dist/rustwa_*_amd64.deb | head -n 1)
@@ -64,23 +82,27 @@ jobs:
           MODE=$(dpkg-deb --fsys-tarfile "$DEB" | tar -tvf - ./usr/bin/rustwa | awk '{print $1}')
           echo "Binary mode in package: $MODE"
           test "$MODE" = "-rwxr-xr-x"
+          # Must not require a newer glibc than the package declares.
+          dpkg-deb --fsys-tarfile "$DEB" | tar -xOf - ./usr/bin/rustwa > /tmp/rustwa.bin
+          MAXGLIBC=$(objdump -T /tmp/rustwa.bin | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n 1)
+          echo "Required glibc: $MAXGLIBC"
+          test "$(printf '%s\n' GLIBC_2.35 "$MAXGLIBC" | sort -V | tail -n 1)" = "GLIBC_2.35"
           # Install the package and all its dependencies.
-          sudo apt-get install -y "./$DEB"
+          apt-get install -y "./$DEB"
           test -x /usr/bin/rustwa
           test -f /usr/share/applications/rustwa.desktop
           test -f /usr/share/icons/hicolor/scalable/apps/rustwa.svg
           rustwa --help
           # Start the real GUI in demo mode on a virtual display.
-          sudo apt-get install -y xvfb libgl1-mesa-dri libegl-mesa0
           set +e
           timeout 15s xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 \
-            rustwa --demo --data-dir "$RUNNER_TEMP/rustwa-smoke" \
-            > "$RUNNER_TEMP/rustwa-smoke.log" 2>&1
+            rustwa --demo --data-dir /tmp/rustwa-smoke \
+            > /tmp/rustwa-smoke.log 2>&1
           CODE=$?
           set -e
           echo "Smoke test exit code: $CODE"
-          cat "$RUNNER_TEMP/rustwa-smoke.log"
-          if grep -qi "panicked" "$RUNNER_TEMP/rustwa-smoke.log"; then
+          cat /tmp/rustwa-smoke.log
+          if grep -qi "panicked" /tmp/rustwa-smoke.log; then
             echo "GUI panicked"; exit 1
           fi
           if [ "$CODE" -ne 124 ] && [ "$CODE" -ne 0 ]; then
@@ -88,17 +110,17 @@ jobs:
           fi
           echo "GUI stayed alive until timeout: OK"
 
-      - name: Upload artifact
+      - name: Upload binary and .deb
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
+          name: rustwa-linux
           path: |
-            ${{ matrix.path }}
+            target/release/rustwa
             dist/rustwa_*_amd64.deb
           if-no-files-found: error
 
       - name: Publish GitHub Release
-        if: runner.os == 'Linux' && startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: dist/rustwa_*_amd64.deb
