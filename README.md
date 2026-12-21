@@ -60,7 +60,8 @@ It builds and runs on Windows and Linux.
 
   ```bash
   sudo apt install build-essential pkg-config libx11-dev libxkbcommon-dev \
-      libwayland-dev libgl1-mesa-dev
+      libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev libasound2-dev \
+      libclang-dev clang nasm
   ```
 
   Fedora:
@@ -74,10 +75,31 @@ It builds and runs on Windows and Linux.
   `libgl1`, `libx11-6`, `libxkbcommon0`, and `libwayland-client0` on
   Debian/Ubuntu.
 
+## Install the .deb package (Debian, Ubuntu)
+
+Prebuilt packages are on the [Releases page](https://github.com/marcofasi164-ops/rustwa/releases):
+
+```bash
+wget https://github.com/marcofasi164-ops/rustwa/releases/latest/download/rustwa_0.1.0_amd64.deb
+sudo apt install ./rustwa_0.1.0_amd64.deb
+rustwa
+```
+
+`apt` installs the required libraries. You can also start **RustWA** from your
+application menu. The package is for x86_64 Linux with glibc 2.30 or newer
+(Ubuntu 20.04+, Debian 11+).
+
 ## Build and run
 
 ```bash
 cargo build --release
+```
+
+Build the `.deb` from a Linux release binary:
+
+```bash
+python3 packaging/build_deb.py --binary target/release/rustwa
+# output: dist/rustwa_0.1.0_amd64.deb
 ```
 
 The binary is written to:
