@@ -53,7 +53,7 @@ jobs:
         run: |
           export DEBIAN_FRONTEND=noninteractive
           apt-get install -y --no-install-recommends \
-            build-essential pkg-config libx11-dev libxkbcommon-dev \
+            build-essential cmake pkg-config libx11-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev libasound2-dev \
             libclang-dev clang nasm libgl1-mesa-dri libegl1 ca-certificates \
             curl git python3 xvfb libgl1 libegl1 libfontconfig1 libx11-6 \
