@@ -48,6 +48,12 @@ It builds and runs on Windows and Linux.
 - **Background network runtime**: WhatsApp networking runs on a separate Tokio
   thread so the interface stays responsive.
 
+## Screenshots
+
+![RustWA demo chat](screenshots/demo.png)
+
+![RustWA chat conversation](screenshots/chat.png)
+
 ## Requirements
 
 - Rust 1.95 or newer. Install it with [rustup](https://rustup.rs/).
