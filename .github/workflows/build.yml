@@ -40,6 +40,9 @@ jobs:
     # Ubuntu 22.04 gives glibc 2.35, so the .deb also runs on Ubuntu 24.04,
     # Debian 12/13 and other current distributions.
     container: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Install git
         run: |
