@@ -109,6 +109,9 @@ jobs:
             echo "GUI failed with exit code $CODE"; exit 1
           fi
           echo "GUI stayed alive until timeout: OK"
+          # Also check that the package installs on a newer release (Ubuntu 24.04).
+          docker run --rm -v "$PWD/dist:/dist:ro" ubuntu:24.04 bash -c \
+            'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /dist/rustwa_*_amd64.deb >/dev/null && rustwa --help | head -n 4'
 
       - name: Upload binary and .deb
         uses: actions/upload-artifact@v4

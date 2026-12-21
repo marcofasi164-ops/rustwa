@@ -150,7 +150,7 @@ def main():
         "Priority: optional\n"
         "Architecture: amd64\n"
         "Installed-Size: %d\n"
-        "Depends: libc6 (>= 2.35), libstdc++6, libgcc-s1, libasound2, libgl1, "
+        "Depends: libc6 (>= 2.35), libstdc++6, libgcc-s1, libasound2 | libasound2t64, libgl1, "
         "libegl1, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1, libx11-6, "
         "libxcursor1, libxrandr2, libxi6, libwayland-client0, libwayland-egl1\n"
         "Recommends: xdg-desktop-portal, xdg-utils, libgl1-mesa-dri\n"
