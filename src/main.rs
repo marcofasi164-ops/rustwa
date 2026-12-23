@@ -6,9 +6,11 @@ mod audio;
 mod audio_call;
 mod backend;
 mod demo;
+mod i18n;
 mod model;
 mod store;
 mod theme;
+mod update;
 mod video_call;
 
 use std::path::PathBuf;
@@ -47,6 +49,20 @@ fn main() -> eframe::Result {
                 }
             }
         }
+    }
+
+    // If the previous session downloaded an update, install it before the UI starts.
+    {
+        let data_dir = options
+            .data_dir
+            .clone()
+            .or_else(|| std::env::var_os("RUSTWA_DATA_DIR").map(PathBuf::from))
+            .unwrap_or_else(|| {
+                directories::ProjectDirs::from("app", "RustWA", "RustWA")
+                    .map(|dirs| dirs.data_dir().to_path_buf())
+                    .unwrap_or_else(|| PathBuf::from(".rustwa-data"))
+            });
+        update::apply_pending_exe(&data_dir);
     }
 
     let native_options = eframe::NativeOptions {

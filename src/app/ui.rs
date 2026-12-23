@@ -34,6 +34,9 @@ pub(crate) enum Icon {
     Attach,
     Sticker,
     Document,
+    Phone,
+    VideoCall,
+    PhoneMissed,
 }
 
 pub(crate) fn draw_icon(
@@ -180,6 +183,48 @@ pub(crate) fn draw_icon(
                 arc.push(pt(a.cos() * 0.30, -0.10 + a.sin() * 0.32));
             }
             painter.add(Shape::line(arc, stroke));
+        }
+        Icon::Phone => {
+            // Handset: rounded body drawn as a thick diagonal bar with two ends.
+            painter.add(Shape::line(
+                vec![
+                    pt(-0.56, -0.60),
+                    pt(-0.34, -0.34),
+                    pt(-0.10, -0.10),
+                    pt(0.24, 0.24),
+                    pt(0.58, 0.52),
+                ],
+                Stroke::new(width * 2.1, color),
+            ));
+            painter.circle_filled(pt(-0.50, -0.58), r * 0.30, color);
+            painter.circle_filled(pt(0.52, 0.50), r * 0.30, color);
+        }
+        Icon::VideoCall => {
+            let body = Rect::from_min_max(pt(-0.82, -0.44), pt(0.26, 0.44));
+            painter.rect_filled(body, CornerRadius::same(4), color);
+            painter.add(Shape::convex_polygon(
+                vec![pt(0.32, 0.0), pt(0.84, -0.42), pt(0.84, 0.42)],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::PhoneMissed => {
+            painter.add(Shape::line(
+                vec![
+                    pt(-0.56, -0.60),
+                    pt(-0.34, -0.34),
+                    pt(-0.10, -0.10),
+                    pt(0.24, 0.24),
+                    pt(0.58, 0.52),
+                ],
+                Stroke::new(width * 2.1, color),
+            ));
+            painter.circle_filled(pt(-0.50, -0.58), r * 0.30, color);
+            painter.circle_filled(pt(0.52, 0.50), r * 0.30, color);
+            painter.add(Shape::line(
+                vec![pt(0.20, -0.72), pt(0.62, -0.72), pt(0.62, -0.30)],
+                stroke,
+            ));
         }
         Icon::Exclamation => {
             painter.circle_stroke(center, r * 0.74, stroke);
@@ -722,6 +767,7 @@ impl RustwaApp {
 
     pub(crate) fn render_onboarding(&mut self, root: &mut Ui) {
         let p = self.pal();
+        let lang = self.lang;
         egui::CentralPanel::default()
             .frame(Frame::NONE.fill(p.bg))
             .show(root, |ui| {
@@ -748,18 +794,16 @@ impl RustwaApp {
                         });
                         ui.add_space(38.0);
                         ui.label(
-                            RichText::new("Fast, private\nmessaging.")
+                            RichText::new(i18n::t(lang, "welcome_title"))
                                 .font(bold(34.0))
                                 .color(Color32::WHITE),
                         );
                         ui.add_space(14.0);
                         ui.add(
                             Label::new(
-                                RichText::new(
-                                    "A native desktop client for WhatsApp, written in Rust. Light on memory, quick to start, and made for Windows and Linux.",
-                                )
-                                .font(regular(15.5))
-                                .color(alpha(Color32::WHITE, 210)),
+                                RichText::new(i18n::t(lang, "welcome_body"))
+                                    .font(regular(15.5))
+                                    .color(alpha(Color32::WHITE, 210)),
                             )
                             .wrap(),
                         );
@@ -767,24 +811,24 @@ impl RustwaApp {
                         onboarding_feature(
                             ui,
                             Icon::Lock,
-                            "End-to-end encrypted",
-                            "Messages are encrypted by the WhatsApp protocol.",
+                            i18n::t(lang, "feat_e2e_title"),
+                            i18n::t(lang, "feat_e2e_detail"),
                             p,
                             false,
                         );
                         onboarding_feature(
                             ui,
                             Icon::Send,
-                            "Native speed",
-                            "A compiled Rust interface with no browser runtime.",
+                            i18n::t(lang, "feat_speed_title"),
+                            i18n::t(lang, "feat_speed_detail"),
                             p,
                             false,
                         );
                         onboarding_feature(
                             ui,
                             Icon::Chats,
-                            "Your data stays local",
-                            "Chat history is stored in a local SQLite database.",
+                            i18n::t(lang, "feat_local_title"),
+                            i18n::t(lang, "feat_local_detail"),
                             p,
                             false,
                         );
@@ -793,7 +837,7 @@ impl RustwaApp {
                 painter.text(
                     Pos2::new(left.left() + 44.0, left.bottom() - 28.0),
                     Align2::LEFT_CENTER,
-                    "Unofficial client · Not affiliated with WhatsApp or Meta",
+                    i18n::t(lang, "welcome_footer"),
                     regular(11.5),
                     alpha(Color32::WHITE, 150),
                 );
@@ -819,13 +863,13 @@ impl RustwaApp {
                         draw_brand_logo(ui.painter(), badge_rect.center(), 40.0, p.accent);
                         ui.add_space(18.0);
                         ui.label(
-                            RichText::new("Link your WhatsApp account")
+                            RichText::new(i18n::t(lang, "welcome_link_title"))
                                 .font(bold(23.0))
                                 .color(p.heading),
                         );
                         ui.add_space(4.0);
                         ui.label(
-                            RichText::new("Send and receive messages from this computer.")
+                            RichText::new(i18n::t(lang, "welcome_link_sub"))
                                 .font(regular(14.0))
                                 .color(p.muted),
                         );
@@ -854,16 +898,24 @@ impl RustwaApp {
                             ui.add_space(8.0);
                         }
                         ui.add_space(10.0);
-                        if pill_button(ui, "Link a device", true, false, &p, inner.width()) {
+                        if pill_button(
+                            ui,
+                            i18n::t(lang, "link_device"),
+                            true,
+                            false,
+                            &p,
+                            inner.width(),
+                        ) {
                             self.link_device();
                         }
                         ui.add_space(4.0);
-                        if pill_button(ui, "Explore the demo", false, false, &p, inner.width()) {
+                        let demo_label = i18n::t(lang, "explore_demo");
+                        if pill_button(ui, demo_label, false, false, &p, inner.width()) {
                             self.open_demo();
                         }
                         ui.add_space(2.0);
                         ui.label(
-                            RichText::new("The demo runs locally and does not connect to WhatsApp.")
+                            RichText::new(i18n::t(lang, "demo_note_onboarding"))
                                 .font(regular(12.0))
                                 .color(p.faint),
                         );
@@ -875,6 +927,9 @@ impl RustwaApp {
     // ----- dialogs -------------------------------------------------------------
 
     pub(crate) fn render_dialogs(&mut self, ctx: &Context) {
+        if self.locked_prompt_open {
+            self.render_locked_prompt(ctx);
+        }
         if self.settings_open {
             self.render_settings(ctx);
         }
@@ -915,28 +970,45 @@ impl RustwaApp {
         if let Some(call) = self.incoming_call.clone() {
             let (call_id, from, from_name, is_video) = call;
             let name = self.resolve_call_name(&from, &from_name);
+            let lang = self.lang;
             Modal::new(Id::unique("rustwa_incoming_call"))
                 .frame(frame)
                 .show(ctx, |ui| {
                     ui.set_width(320.0);
-                    ui.label(
-                        RichText::new("Incoming call")
-                            .font(bold(18.0))
-                            .color(p.heading),
-                    );
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+                        ui.painter().circle_filled(r.center(), 15.0, p.accent_soft);
+                        draw_icon(
+                            ui.painter(),
+                            if is_video { Icon::VideoCall } else { Icon::Phone },
+                            r.center(),
+                            17.0,
+                            p.accent,
+                            1.7,
+                        );
+                        ui.label(
+                            RichText::new(i18n::t(lang, "incoming_call"))
+                                .font(bold(18.0))
+                                .color(p.heading),
+                        );
+                    });
                     ui.add_space(6.0);
                     ui.label(RichText::new(name).font(bold(15.0)).color(p.text));
                     ui.label(
-                        RichText::new(if is_video { "Video call" } else { "Voice call" })
-                            .font(regular(13.0))
-                            .color(p.muted),
+                        RichText::new(if is_video {
+                            i18n::t(lang, "video_call")
+                        } else {
+                            i18n::t(lang, "voice_call")
+                        })
+                        .font(regular(13.0))
+                        .color(p.muted),
                     );
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
-                        if pill_button(ui, "Accept", true, false, &p, 120.0) {
+                        if pill_button(ui, i18n::t(lang, "accept"), true, false, &p, 120.0) {
                             accept = true;
                         }
-                        if pill_button(ui, "Reject", false, false, &p, 120.0) {
+                        if pill_button(ui, i18n::t(lang, "reject"), false, false, &p, 120.0) {
                             reject = true;
                         }
                     });
@@ -981,11 +1053,28 @@ impl RustwaApp {
                 .frame(frame)
                 .show(ctx, |ui| {
                     ui.set_width(320.0);
-                    ui.label(
-                        RichText::new("Call in progress")
-                            .font(bold(15.0))
-                            .color(p.heading),
-                    );
+                    let lang = self.lang;
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+                        ui.painter().circle_filled(r.center(), 14.0, p.accent_soft);
+                        draw_icon(
+                            ui.painter(),
+                            if self.remote_video_texture.is_some() {
+                                Icon::VideoCall
+                            } else {
+                                Icon::Phone
+                            },
+                            r.center(),
+                            16.0,
+                            p.accent,
+                            1.7,
+                        );
+                        ui.label(
+                            RichText::new(i18n::t(lang, "call_in_progress"))
+                                .font(bold(15.0))
+                                .color(p.heading),
+                        );
+                    });
                     ui.add_space(8.0);
                     if let Some(tex) = &self.remote_video_texture {
                         let size = tex.size_vec2();
@@ -994,13 +1083,13 @@ impl RustwaApp {
                         ui.add_space(8.0);
                     } else {
                         ui.label(
-                            RichText::new("No remote video")
+                            RichText::new(i18n::t(lang, "no_remote_video"))
                                 .font(regular(12.0))
                                 .color(p.muted),
                         );
                         ui.add_space(8.0);
                     }
-                    if pill_button(ui, "Hang up", true, false, &p, 120.0) {
+                    if pill_button(ui, i18n::t(lang, "hang_up"), true, false, &p, 120.0) {
                         hangup = true;
                     }
                 });
@@ -1015,8 +1104,241 @@ impl RustwaApp {
         }
     }
 
+    pub(crate) fn render_lock_screen(&mut self, root: &mut Ui) {
+        let p = self.pal();
+        let lang = self.lang;
+        egui::CentralPanel::default()
+            .frame(Frame::NONE.fill(p.bg))
+            .show(root, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(170.0);
+                    let (r, _) = ui.allocate_exact_size(vec2(72.0, 72.0), Sense::hover());
+                    ui.painter().circle_filled(r.center(), 36.0, p.accent_soft);
+                    draw_icon(ui.painter(), Icon::Lock, r.center(), 34.0, p.accent, 2.2);
+                    ui.add_space(14.0);
+                    ui.label(
+                        RichText::new(i18n::t(lang, "locked_title"))
+                            .font(bold(24.0))
+                            .color(p.heading),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(i18n::t(lang, "locked_hint"))
+                            .font(regular(14.0))
+                            .color(p.muted),
+                    );
+                    ui.add_space(18.0);
+                    let resp = ui.add(
+                        TextEdit::singleline(&mut self.lock_input)
+                            .password(true)
+                            .hint_text(i18n::t(lang, "password"))
+                            .font(regular(15.0))
+                            .desired_width(280.0),
+                    );
+                    let submit =
+                        resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if let Some(err) = &self.lock_error {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(err).font(regular(13.0)).color(p.danger));
+                    }
+                    ui.add_space(12.0);
+                    let clicked =
+                        pill_button(ui, i18n::t(lang, "unlock"), true, false, &p, 200.0);
+                    if clicked || submit {
+                        let input = std::mem::take(&mut self.lock_input);
+                        if self.verify_password(&input) {
+                            self.locked_now = false;
+                            self.lock_error = None;
+                        } else {
+                            self.lock_error =
+                                Some(i18n::t(lang, "wrong_password").to_string());
+                        }
+                    }
+                    if !resp.has_focus() {
+                        resp.request_focus();
+                    }
+                });
+            });
+    }
+
+    fn render_locked_prompt(&mut self, ctx: &Context) {
+        let p = self.pal();
+        let lang = self.lang;
+        let frame = Frame::new()
+            .fill(p.panel)
+            .corner_radius(18)
+            .inner_margin(Margin::same(24));
+        let mut close = false;
+        let resp = Modal::new(Id::unique("rustwa_locked_prompt"))
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(i18n::t(lang, "locked_chats"))
+                            .font(bold(20.0))
+                            .color(p.heading),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if icon_button(ui, Icon::Close, 30.0, false, &p, i18n::t(lang, "close")) {
+                            close = true;
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(i18n::t(lang, "locked_chats_hint"))
+                        .font(regular(13.0))
+                        .color(p.muted),
+                );
+                ui.add_space(10.0);
+                let edit = ui.add(
+                    TextEdit::singleline(&mut self.locked_prompt_input)
+                        .password(true)
+                        .hint_text(i18n::t(lang, "password"))
+                        .font(regular(14.5))
+                        .desired_width(f32::INFINITY),
+                );
+                let submit = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if let Some(err) = &self.locked_prompt_error {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(err).font(regular(13.0)).color(p.danger));
+                }
+                ui.add_space(12.0);
+                if pill_button(ui, i18n::t(lang, "unlock_chats"), true, false, &p, 200.0) || submit {
+                    let input = std::mem::take(&mut self.locked_prompt_input);
+                    if self.verify_password(&input) {
+                        self.show_locked = true;
+                        self.locked_prompt_open = false;
+                        self.locked_prompt_error = None;
+                    } else {
+                        self.locked_prompt_error =
+                            Some(i18n::t(lang, "wrong_password").to_string());
+                    }
+                }
+            });
+        if resp.should_close() || close {
+            self.locked_prompt_open = false;
+            self.locked_prompt_input.clear();
+            self.locked_prompt_error = None;
+        }
+    }
+
+    pub(crate) fn render_update_banner(&mut self, ui: &mut Ui, p: &Palette) {
+        let lang = self.lang;
+        let announce = self.update_announce.clone();
+        let available =
+            matches!(self.update_status, UpdateStatus::Available) && self.update_info.is_some();
+        let downloading = self.update_status == UpdateStatus::Downloading;
+        let ready = self.update_status == UpdateStatus::Ready;
+        let checking = self.update_status == UpdateStatus::Checking;
+        let show = announce.is_some()
+            || ((available || downloading || ready) && !self.update_banner_dismissed);
+        if !show {
+            return;
+        }
+        egui::Panel::top("rustwa_update_banner")
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(
+                Frame::NONE
+                    .fill(p.accent_soft)
+                    .inner_margin(Margin::symmetric(14, 8)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+                    draw_icon(
+                        ui.painter(),
+                        if ready { Icon::Download } else { Icon::Exclamation },
+                        r.center(),
+                        16.0,
+                        p.accent,
+                        1.7,
+                    );
+                    if let Some(version) = announce {
+                        ui.label(
+                            RichText::new(i18n::tf(
+                                lang,
+                                "updated_to",
+                                &[("version", &version)],
+                            ))
+                            .font(bold(13.5))
+                            .color(p.heading),
+                        );
+                        if pill_button(ui, i18n::t(lang, "dismiss"), false, false, p, 96.0) {
+                            self.update_announce = None;
+                        }
+                    } else if ready {
+                        let note = self
+                            .update_note
+                            .clone()
+                            .unwrap_or_else(|| i18n::t(lang, "update_ready").to_string());
+                        ui.add(
+                            Label::new(RichText::new(note).font(regular(13.0)).color(p.heading))
+                                .wrap(),
+                        );
+                        if update::supports_self_replace()
+                            && pill_button(
+                                ui,
+                                i18n::t(lang, "update_restart"),
+                                true,
+                                false,
+                                p,
+                                170.0,
+                            )
+                        {
+                            self.install_downloaded_update();
+                        }
+                        if pill_button(ui, i18n::t(lang, "dismiss"), false, false, p, 96.0) {
+                            self.update_banner_dismissed = true;
+                        }
+                    } else if downloading {
+                        ui.add(Spinner::new().size(15.0).color(p.accent));
+                        ui.label(
+                            RichText::new(i18n::t(lang, "update_downloading"))
+                                .font(regular(13.0))
+                                .color(p.heading),
+                        );
+                    } else {
+                        let version = self
+                            .update_info
+                            .as_ref()
+                            .map(|i| i.version.clone())
+                            .unwrap_or_default();
+                        ui.label(
+                            RichText::new(i18n::tf(
+                                lang,
+                                "update_available",
+                                &[("version", &version)],
+                            ))
+                            .font(bold(13.5))
+                            .color(p.heading),
+                        );
+                        if pill_button(
+                            ui,
+                            i18n::t(lang, "update_download"),
+                            true,
+                            false,
+                            p,
+                            170.0,
+                        ) {
+                            self.start_update_download();
+                        }
+                        if pill_button(ui, i18n::t(lang, "dismiss"), false, false, p, 96.0) {
+                            self.update_banner_dismissed = true;
+                        }
+                    }
+                    if checking {
+                        ui.add(Spinner::new().size(14.0).color(p.accent));
+                    }
+                });
+            });
+    }
+
     fn render_settings(&mut self, ctx: &Context) {
         let p = self.pal();
+        let lang = self.lang;
         let frame = Frame::new()
             .fill(p.panel)
             .corner_radius(18)
@@ -1029,150 +1351,403 @@ impl RustwaApp {
             });
         let mut close = false;
         let resp = Modal::new(Id::unique("rustwa_settings")).frame(frame).show(ctx, |ui| {
-            ui.set_width(460.0);
+            ui.set_width(470.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Settings").font(bold(21.0)).color(p.heading));
+                ui.label(
+                    RichText::new(i18n::t(lang, "settings"))
+                        .font(bold(21.0))
+                        .color(p.heading),
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if icon_button(ui, Icon::Close, 32.0, false, &p, "Close") {
+                    if icon_button(ui, Icon::Close, 32.0, false, &p, i18n::t(lang, "close")) {
                         close = true;
                     }
                 });
             });
             ui.add_space(6.0);
-            settings_section(ui, "Appearance", &p);
-            ui.horizontal(|ui| {
-                let light = pill_button(ui, "Light", !self.dark, false, &p, 110.0);
-                let dark = pill_button(ui, "Dark", self.dark, false, &p, 110.0);
-                if light && self.dark {
-                    self.toggle_theme();
-                }
-                if dark && !self.dark {
-                    self.toggle_theme();
-                }
-                ui.label(
-                    RichText::new(if self.dark { "Dark theme is on" } else { "Light theme is on" })
-                        .font(regular(13.0))
-                        .color(p.muted),
-                );
-            });
-            ui.add_space(8.0);
-            ui.label(RichText::new("Accent color").font(bold(13.0)).color(p.heading));
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let names = ["Green", "Blue", "Red", "Purple", "Orange", "Pink"];
-                let swatches = [0x00A884u32, 0x2F80ED, 0xEB5757, 0x9B51E0, 0xF2994A, 0xEC6FA8];
-                for (i, name) in names.iter().enumerate() {
-                    let selected = self.accent == i as u8;
-                    let color = Color32::from_rgb(((swatches[i] >> 16) & 0xFF) as u8, ((swatches[i] >> 8) & 0xFF) as u8, (swatches[i] & 0xFF) as u8);
-                    let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
-                    ui.painter().circle_filled(rect.center(), 11.0, color);
-                    if selected {
-                        ui.painter().circle_stroke(rect.center(), 13.0, egui::Stroke::new(2.0, p.heading));
-                    }
-                    if resp.clicked() {
-                        self.set_accent(i as u8);
-                    }
-                    resp.on_hover_text(*name);
-                }
-            });
-            ui.add_space(14.0);
-            settings_section(ui, "Account", &p);
-            let (dot, status_text) = match self.mode {
-                Mode::Live => {
-                    let color = match self.connection {
-                        ConnectionState::Connected => p.online,
-                        ConnectionState::Failed | ConnectionState::Disconnected => p.danger,
-                        _ => c(0xF2B33D),
-                    };
-                    (color, format!("WhatsApp · {}", self.connection.label()))
-                }
-                Mode::Demo => (p.accent, "Demo mode · local only".to_string()),
-                Mode::Onboarding => (p.muted, "Not linked".to_string()),
-            };
-            ui.horizontal(|ui| {
-                let (dot_rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-                ui.painter().circle_filled(dot_rect.center(), 5.0, dot);
-                ui.label(RichText::new(status_text).font(bold(14.0)).color(p.heading));
-            });
-            if self.mode == Mode::Live {
-                let who = self
-                    .self_jid
-                    .as_deref()
-                    .map(phone_from_jid)
-                    .filter(|phone| !phone.is_empty())
-                    .unwrap_or_else(|| "Paired device".to_string());
-                ui.label(RichText::new(format!("Linked number: {who}")).font(regular(13.0)).color(p.muted));
-            } else {
-                ui.label(
-                    RichText::new("Demo conversations stay on this computer. Link a device to message real contacts.")
-                        .font(regular(13.0))
-                        .color(p.muted),
-                );
-            }
-            ui.add_space(14.0);
-            settings_section(ui, "Notification sound", &p);
-            let current = self.config_store.get_setting("notification_sound").ok().flatten().unwrap_or_default();
-            let label = if current.trim().is_empty() {
-                "System default beep".to_string()
-            } else {
-                std::path::Path::new(&current)
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or(&current)
-                    .to_string()
-            };
-            ui.label(RichText::new(label).font(regular(13.0)).color(p.muted));
-            ui.horizontal(|ui| {
-                if pill_button(ui, "Choose sound file", false, false, &p, 170.0) {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Audio", &["wav", "mp3", "ogg", "oga"])
-                        .pick_file()
-                    {
-                        let _ = self.config_store.set_setting("notification_sound", &path.display().to_string());
-                    }
-                }
-                if pill_button(ui, "Reset to default", false, false, &p, 150.0) {
-                    let _ = self.config_store.set_setting("notification_sound", &String::new());
-                }
-            });
-            ui.add_space(14.0);
-            settings_section(ui, "Storage", &p);
-            let path_text = self
-                .store
-                .as_ref()
-                .map(|store| store.path().display().to_string())
-                .unwrap_or_else(|| self.data_dir.display().to_string());
-            Frame::new()
-                .fill(p.chip_bg)
-                .corner_radius(9)
-                .inner_margin(Margin::symmetric(12, 9))
+            ScrollArea::vertical()
+                .id_salt("rustwa_settings_scroll")
+                .max_height(560.0)
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.add(
-                        Label::new(RichText::new(path_text).font(regular(12.0)).color(p.muted)).wrap(),
+                    // Appearance
+                    settings_section(ui, i18n::t(lang, "appearance"), &p);
+                    ui.horizontal(|ui| {
+                        let light =
+                            pill_button(ui, i18n::t(lang, "light"), !self.dark, false, &p, 110.0);
+                        let dark =
+                            pill_button(ui, i18n::t(lang, "dark"), self.dark, false, &p, 110.0);
+                        if light && self.dark {
+                            self.toggle_theme();
+                        }
+                        if dark && !self.dark {
+                            self.toggle_theme();
+                        }
+                        ui.label(
+                            RichText::new(if self.dark {
+                                i18n::t(lang, "dark_on")
+                            } else {
+                                i18n::t(lang, "light_on")
+                            })
+                            .font(regular(13.0))
+                            .color(p.muted),
+                        );
+                    });
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(i18n::t(lang, "accent_color"))
+                            .font(bold(13.0))
+                            .color(p.heading),
                     );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        let names = ["Green", "Blue", "Red", "Purple", "Orange", "Pink"];
+                        let swatches =
+                            [0x00A884u32, 0x2F80ED, 0xEB5757, 0x9B51E0, 0xF2994A, 0xEC6FA8];
+                        for (i, name) in names.iter().enumerate() {
+                            let selected = self.accent == i as u8;
+                            let color = Color32::from_rgb(
+                                ((swatches[i] >> 16) & 0xFF) as u8,
+                                ((swatches[i] >> 8) & 0xFF) as u8,
+                                (swatches[i] & 0xFF) as u8,
+                            );
+                            let (rect, resp) =
+                                ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                            ui.painter().circle_filled(rect.center(), 11.0, color);
+                            if selected {
+                                ui.painter().circle_stroke(
+                                    rect.center(),
+                                    13.0,
+                                    egui::Stroke::new(2.0, p.heading),
+                                );
+                            }
+                            if resp.clicked() {
+                                self.set_accent(i as u8);
+                            }
+                            resp.on_hover_text(*name);
+                        }
+                    });
+                    ui.add_space(14.0);
+                    // Language
+                    settings_section(ui, i18n::t(lang, "language"), &p);
+                    ui.horizontal_wrapped(|ui| {
+                        for option in Lang::ALL {
+                            let selected = self.lang == option;
+                            if pill_button(ui, option.native_name(), selected, false, &p, 104.0)
+                                && !selected
+                            {
+                                self.set_lang(option);
+                            }
+                        }
+                    });
+                    ui.add_space(14.0);
+                    // Account
+                    settings_section(ui, i18n::t(lang, "account"), &p);
+                    let (dot, status_text) = match self.mode {
+                        Mode::Live => {
+                            let color = match self.connection {
+                                ConnectionState::Connected => p.online,
+                                ConnectionState::Failed | ConnectionState::Disconnected => p.danger,
+                                _ => c(0xF2B33D),
+                            };
+                            (
+                                color,
+                                format!("WhatsApp · {}", self.connection.label()),
+                            )
+                        }
+                        Mode::Demo => (p.accent, i18n::t(lang, "demo_mode").to_string()),
+                        Mode::Onboarding => (p.muted, i18n::t(lang, "not_linked").to_string()),
+                    };
+                    ui.horizontal(|ui| {
+                        let (dot_rect, _) =
+                            ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                        ui.painter().circle_filled(dot_rect.center(), 5.0, dot);
+                        ui.label(RichText::new(status_text).font(bold(14.0)).color(p.heading));
+                    });
+                    if self.mode == Mode::Live {
+                        let who = self
+                            .self_jid
+                            .as_deref()
+                            .map(phone_from_jid)
+                            .filter(|phone| !phone.is_empty())
+                            .unwrap_or_else(|| i18n::t(lang, "paired_device").to_string());
+                        ui.label(
+                            RichText::new(i18n::tf(lang, "linked_number", &[("number", &who)]))
+                                .font(regular(13.0))
+                                .color(p.muted),
+                        );
+                    } else {
+                        ui.label(
+                            RichText::new(i18n::t(lang, "demo_note"))
+                                .font(regular(13.0))
+                                .color(p.muted),
+                        );
+                    }
+                    ui.add_space(14.0);
+                    // App lock
+                    settings_section(ui, i18n::t(lang, "app_lock"), &p);
+                    ui.add(
+                        Label::new(
+                            RichText::new(i18n::t(lang, "app_lock_note"))
+                                .font(regular(12.5))
+                                .color(p.muted),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(6.0);
+                    let mut save_password: Option<String> = None;
+                    let mut remove_password = false;
+                    if !self.password_is_set() {
+                        password_input(ui, i18n::t(lang, "new_password"), &mut self.pw_new, &p);
+                        ui.add_space(4.0);
+                        password_input(
+                            ui,
+                            i18n::t(lang, "confirm_password"),
+                            &mut self.pw_confirm,
+                            &p,
+                        );
+                        if let Some(err) = &self.pw_error {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(err).font(regular(12.5)).color(p.danger));
+                        }
+                        ui.add_space(6.0);
+                        if pill_button(ui, i18n::t(lang, "set_password"), true, false, &p, 170.0) {
+                            let new = self.pw_new.trim().to_string();
+                            if new.chars().count() < 4 {
+                                self.pw_error = Some(i18n::t(lang, "password_short").to_string());
+                            } else if new != self.pw_confirm.trim() {
+                                self.pw_error =
+                                    Some(i18n::t(lang, "password_mismatch").to_string());
+                            } else {
+                                save_password = Some(new);
+                            }
+                        }
+                    } else {
+                        password_input(
+                            ui,
+                            i18n::t(lang, "current_password"),
+                            &mut self.pw_current,
+                            &p,
+                        );
+                        ui.add_space(4.0);
+                        password_input(ui, i18n::t(lang, "new_password"), &mut self.pw_new, &p);
+                        ui.add_space(4.0);
+                        password_input(
+                            ui,
+                            i18n::t(lang, "confirm_password"),
+                            &mut self.pw_confirm,
+                            &p,
+                        );
+                        if let Some(err) = &self.pw_error {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(err).font(regular(12.5)).color(p.danger));
+                        }
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            if pill_button(
+                                ui,
+                                i18n::t(lang, "change_password"),
+                                true,
+                                false,
+                                &p,
+                                180.0,
+                            ) {
+                                let current = self.pw_current.clone();
+                                let new = self.pw_new.trim().to_string();
+                                if !self.verify_password(current.trim()) {
+                                    self.pw_error =
+                                        Some(i18n::t(lang, "wrong_password").to_string());
+                                } else if new.chars().count() < 4 {
+                                    self.pw_error =
+                                        Some(i18n::t(lang, "password_short").to_string());
+                                } else if new != self.pw_confirm.trim() {
+                                    self.pw_error =
+                                        Some(i18n::t(lang, "password_mismatch").to_string());
+                                } else {
+                                    save_password = Some(new);
+                                }
+                            }
+                            if pill_button(
+                                ui,
+                                i18n::t(lang, "remove_password"),
+                                false,
+                                true,
+                                &p,
+                                180.0,
+                            ) {
+                                let current = self.pw_current.clone();
+                                if self.verify_password(current.trim()) {
+                                    remove_password = true;
+                                } else {
+                                    self.pw_error =
+                                        Some(i18n::t(lang, "wrong_password").to_string());
+                                }
+                            }
+                        });
+                    }
+                    if let Some(new) = save_password {
+                        self.set_app_password(&new);
+                    }
+                    if remove_password {
+                        self.remove_app_password();
+                    }
+                    ui.add_space(14.0);
+                    // Notification sound
+                    settings_section(ui, i18n::t(lang, "notification_sound"), &p);
+                    let current = self
+                        .config_store
+                        .get_setting("notification_sound")
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default();
+                    let label = if current.trim().is_empty() {
+                        i18n::t(lang, "system_beep").to_string()
+                    } else {
+                        std::path::Path::new(&current)
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or(&current)
+                            .to_string()
+                    };
+                    ui.label(RichText::new(label).font(regular(13.0)).color(p.muted));
+                    ui.horizontal(|ui| {
+                        if pill_button(ui, i18n::t(lang, "choose_sound"), false, false, &p, 170.0)
+                        {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .add_filter("Audio", &["wav", "mp3", "ogg", "oga"])
+                                .pick_file()
+                            {
+                                let _ = self
+                                    .config_store
+                                    .set_setting("notification_sound", &path.display().to_string());
+                            }
+                        }
+                        if pill_button(ui, i18n::t(lang, "reset_default"), false, false, &p, 150.0)
+                        {
+                            let _ = self
+                                .config_store
+                                .set_setting("notification_sound", &String::new());
+                        }
+                    });
+                    ui.add_space(14.0);
+                    // Updates
+                    settings_section(ui, i18n::t(lang, "auto_update"), &p);
+                    ui.label(
+                        RichText::new(i18n::t(lang, "auto_update_note"))
+                            .font(regular(12.5))
+                            .color(p.muted),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        let on = pill_button(ui, "ON", self.auto_update, false, &p, 70.0);
+                        let off = pill_button(ui, "OFF", !self.auto_update, false, &p, 70.0);
+                        if on && !self.auto_update {
+                            self.auto_update = true;
+                            let _ = self.config_store.set_setting("auto_update", "1");
+                            self.start_update_check();
+                        }
+                        if off && self.auto_update {
+                            self.auto_update = false;
+                            let _ = self.config_store.set_setting("auto_update", "0");
+                        }
+                        if pill_button(ui, i18n::t(lang, "check_updates"), false, false, &p, 180.0)
+                        {
+                            self.start_update_check();
+                        }
+                    });
+                    if let Some(info) = &self.update_info {
+                        if matches!(
+                            self.update_status,
+                            UpdateStatus::Available | UpdateStatus::Ready
+                        ) {
+                            ui.label(
+                                RichText::new(i18n::tf(
+                                    lang,
+                                    "update_available",
+                                    &[("version", &info.version)],
+                                ))
+                                .font(regular(12.5))
+                                .color(p.accent),
+                            );
+                        }
+                    }
+                    if let Some(err) = &self.update_error {
+                        ui.label(RichText::new(err).font(regular(12.5)).color(p.danger));
+                    }
+                    if let Some(note) = &self.update_note {
+                        ui.add(
+                            Label::new(
+                                RichText::new(note).font(regular(12.0)).color(p.muted),
+                            )
+                            .wrap(),
+                        );
+                    }
+                    ui.add_space(14.0);
+                    // Storage
+                    settings_section(ui, i18n::t(lang, "storage"), &p);
+                    let path_text = self
+                        .store
+                        .as_ref()
+                        .map(|store| store.path().display().to_string())
+                        .unwrap_or_else(|| self.data_dir.display().to_string());
+                    Frame::new()
+                        .fill(p.chip_bg)
+                        .corner_radius(9)
+                        .inner_margin(Margin::symmetric(12, 9))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.add(
+                                Label::new(
+                                    RichText::new(path_text).font(regular(12.0)).color(p.muted),
+                                )
+                                .wrap(),
+                            );
+                        });
+                    ui.add_space(14.0);
+                    // About
+                    settings_section(ui, i18n::t(lang, "about"), &p);
+                    ui.label(
+                        RichText::new(i18n::tf(
+                            lang,
+                            "about_version",
+                            &[("version", update::CURRENT_VERSION)],
+                        ))
+                        .font(regular(13.0))
+                        .color(p.muted),
+                    );
+                    ui.label(
+                        RichText::new(i18n::t(lang, "unofficial"))
+                            .font(regular(12.0))
+                            .color(p.faint),
+                    );
+                    ui.add_space(18.0);
+                    ui.horizontal(|ui| {
+                        if self.mode == Mode::Demo {
+                            if pill_button(
+                                ui,
+                                i18n::t(lang, "back_welcome"),
+                                false,
+                                false,
+                                &p,
+                                170.0,
+                            ) {
+                                self.go_welcome();
+                            }
+                        } else if self.mode == Mode::Live {
+                            if pill_button(
+                                ui,
+                                i18n::t(lang, "unlink_device"),
+                                false,
+                                true,
+                                &p,
+                                170.0,
+                            ) {
+                                self.settings_open = false;
+                                self.confirm_unlink = true;
+                            }
+                        }
+                    });
                 });
-            ui.add_space(14.0);
-            settings_section(ui, "About", &p);
-            ui.label(RichText::new("RustWA 0.1.0 · Native Rust desktop client").font(regular(13.0)).color(p.muted));
-            ui.label(
-                RichText::new("Unofficial client for WhatsApp Web. Not affiliated with WhatsApp or Meta.")
-                    .font(regular(12.0))
-                    .color(p.faint),
-            );
-            ui.add_space(18.0);
-            ui.horizontal(|ui| {
-                if self.mode == Mode::Demo {
-                    if pill_button(ui, "Back to welcome", false, false, &p, 170.0) {
-                        self.go_welcome();
-                    }
-                } else if self.mode == Mode::Live {
-                    if pill_button(ui, "Unlink this device", false, true, &p, 170.0) {
-                        self.settings_open = false;
-                        self.confirm_unlink = true;
-                    }
-                }
-            });
         });
         if resp.should_close() || close {
             self.settings_open = false;
@@ -1876,6 +2451,26 @@ pub(crate) fn labeled_input(ui: &mut Ui, label: &str, value: &mut String, hint: 
                     .font(regular(15.0))
                     .text_color(p.heading)
                     .hint_text(hint)
+                    .desired_width(f32::INFINITY),
+            );
+        });
+}
+
+pub(crate) fn password_input(ui: &mut Ui, label: &str, value: &mut String, p: &Palette) {
+    ui.label(RichText::new(label).font(bold(12.5)).color(p.muted));
+    ui.add_space(2.0);
+    Frame::new()
+        .fill(p.input_bg)
+        .corner_radius(10)
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(
+                TextEdit::singleline(value)
+                    .frame(Frame::NONE)
+                    .password(true)
+                    .font(regular(14.5))
+                    .text_color(p.heading)
                     .desired_width(f32::INFINITY),
             );
         });

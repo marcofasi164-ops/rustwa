@@ -15,11 +15,44 @@ use crate::model::{
     IncomingRecord, MediaKind, MediaPayload, Message, MessageStatus, RefreshChat, name_from_jid,
     next_local_id, now_secs, phone_from_jid, phone_to_jid,
 };
+use crate::i18n::{self, Lang};
 use crate::store::{ContactRow, Store};
 use crate::theme;
+use crate::update::{self, UpdateInfo};
 
 mod main_ui;
 mod ui;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum UpdateStatus {
+    Idle,
+    Checking,
+    Available,
+    Downloading,
+    Ready,
+    Error,
+}
+
+pub(super) enum UpdateEvent {
+    Checked(Result<Option<UpdateInfo>, String>),
+    Downloaded(Result<(UpdateInfo, PathBuf), String>),
+}
+
+/// Simple salted hash for the local app password. Keeps the plain password
+/// out of the settings database; this is a local lock, not disk encryption.
+pub(super) fn hash_password(salt: &str, password: &str) -> String {
+    let mut state: u64 = 0xcbf29ce484222325;
+    for byte in salt.bytes().chain(password.bytes()) {
+        state ^= byte as u64;
+        state = state.wrapping_mul(0x100000001b3);
+    }
+    for _ in 0..4096 {
+        state ^= state >> 29;
+        state = state.wrapping_mul(0x9e3779b97f4a7c15);
+        state ^= state << 31;
+    }
+    format!("{state:016x}")
+}
 
 #[derive(Default)]
 pub struct LaunchOptions {
@@ -184,6 +217,31 @@ pub struct RustwaApp {
     pub(super) scroll_to_bottom: bool,
     pub(super) composer_focus: bool,
 
+    pub(super) lang: Lang,
+    pub(super) locked_now: bool,
+    pub(super) lock_salt: String,
+    pub(super) lock_hash: String,
+    pub(super) lock_input: String,
+    pub(super) lock_error: Option<String>,
+    pub(super) show_locked: bool,
+    pub(super) locked_prompt_open: bool,
+    pub(super) locked_prompt_input: String,
+    pub(super) locked_prompt_error: Option<String>,
+    pub(super) pw_current: String,
+    pub(super) pw_new: String,
+    pub(super) pw_confirm: String,
+    pub(super) pw_error: Option<String>,
+    /// Pinned message id per chat id.
+    pub(super) pinned: HashMap<String, String>,
+    pub(super) update_info: Option<UpdateInfo>,
+    pub(super) update_status: UpdateStatus,
+    pub(super) update_error: Option<String>,
+    pub(super) update_note: Option<String>,
+    pub(super) update_rx: Option<Receiver<UpdateEvent>>,
+    pub(super) update_announce: Option<String>,
+    pub(super) update_banner_dismissed: bool,
+    pub(super) auto_update: bool,
+
     pub(super) settings_open: bool,
     pub(super) new_chat_open: bool,
     pub(super) new_chat_name: String,
@@ -312,10 +370,75 @@ impl RustwaApp {
             .unwrap_or(0)
             .min(5);
 
+        let lang = Lang::from_code(
+            &config_store
+                .get_setting("lang")
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
+        );
+        let lock_salt = config_store
+            .get_setting("lock_salt")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let lock_hash = config_store
+            .get_setting("lock_hash")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let auto_update = config_store
+            .get_setting("auto_update")
+            .ok()
+            .flatten()
+            .as_deref()
+            != Some("0");
+        let last_version = config_store
+            .get_setting("last_version")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        // Announce the new version after an update: either a stored older version,
+        // or any existing installation that was created before version tracking.
+        let had_data = data_dir.join("chats.db").exists()
+            || data_dir.join("demo.db").exists()
+            || data_dir.join("whatsapp-session.db").exists();
+        let update_announce = if last_version != update::CURRENT_VERSION
+            && (!last_version.is_empty() || had_data)
+        {
+            Some(update::CURRENT_VERSION.to_string())
+        } else {
+            None
+        };
+        let locked_now = !lock_hash.is_empty();
+
         let (backend_tx, backend_rx) = mpsc::channel();
         let mut app = Self {
             dark,
             accent,
+            lang,
+            locked_now,
+            lock_salt,
+            lock_hash,
+            lock_input: String::new(),
+            lock_error: None,
+            show_locked: false,
+            locked_prompt_open: false,
+            locked_prompt_input: String::new(),
+            locked_prompt_error: None,
+            pw_current: String::new(),
+            pw_new: String::new(),
+            pw_confirm: String::new(),
+            pw_error: None,
+            pinned: HashMap::new(),
+            update_info: None,
+            update_status: UpdateStatus::Idle,
+            update_error: None,
+            update_note: None,
+            update_rx: None,
+            update_announce,
+            update_banner_dismissed: false,
+            auto_update,
             mode: Mode::Onboarding,
             onboard_step: OnboardStep::Landing,
             data_dir,
@@ -415,9 +538,271 @@ impl RustwaApp {
             app.link_device();
         }
 
+        if app.update_announce.is_some() {
+            let _ = app
+                .config_store
+                .set_setting("last_version", update::CURRENT_VERSION);
+        } else if last_version.is_empty() {
+            let _ = app
+                .config_store
+                .set_setting("last_version", update::CURRENT_VERSION);
+        }
+        if app.auto_update {
+            app.start_update_check();
+        }
+
         let ctx = cc.egui_ctx.clone();
         app.apply_visuals(&ctx);
         app
+    }
+
+    // ----- language, lock and updates -----------------------------------------------
+
+    pub(super) fn tr(&self, key: &str) -> &'static str {
+        i18n::t(self.lang, key)
+    }
+
+    pub(super) fn tf(&self, key: &str, args: &[(&str, &str)]) -> String {
+        i18n::tf(self.lang, key, args)
+    }
+
+    pub(super) fn set_lang(&mut self, lang: Lang) {
+        self.lang = lang;
+        let _ = self.config_store.set_setting("lang", lang.code());
+        self.egui_ctx.request_repaint();
+    }
+
+    pub(super) fn password_is_set(&self) -> bool {
+        !self.lock_hash.is_empty()
+    }
+
+    pub(super) fn verify_password(&self, input: &str) -> bool {
+        self.password_is_set() && hash_password(&self.lock_salt, input) == self.lock_hash
+    }
+
+    pub(super) fn set_app_password(&mut self, new: &str) {
+        let salt_source = format!(
+            "{}:{}:{}",
+            now_secs(),
+            std::process::id(),
+            next_local_id()
+        );
+        self.lock_salt = hash_password(&salt_source, "rustwa-salt");
+        self.lock_hash = hash_password(&self.lock_salt, new);
+        let _ = self
+            .config_store
+            .set_setting("lock_salt", &self.lock_salt);
+        let _ = self
+            .config_store
+            .set_setting("lock_hash", &self.lock_hash);
+        self.pw_current.clear();
+        self.pw_new.clear();
+        self.pw_confirm.clear();
+        self.pw_error = None;
+        let msg = self.tr("password_set").to_string();
+        self.show_toast(msg, false);
+    }
+
+    pub(super) fn remove_app_password(&mut self) {
+        self.lock_salt.clear();
+        self.lock_hash.clear();
+        let _ = self.config_store.set_setting("lock_salt", "");
+        let _ = self.config_store.set_setting("lock_hash", "");
+        self.locked_now = false;
+        self.show_locked = false;
+        self.locked_prompt_open = false;
+        self.pw_current.clear();
+        self.pw_new.clear();
+        self.pw_confirm.clear();
+        self.pw_error = None;
+        let msg = self.tr("password_removed").to_string();
+        self.show_toast(msg, false);
+    }
+
+    pub(super) fn toggle_lock_chat(&mut self, chat_id: &str) {
+        let mut locked = false;
+        if let Some(chat) = self.chats.iter_mut().find(|chat| chat.id == chat_id) {
+            chat.locked = !chat.locked;
+            locked = chat.locked;
+            let chat = chat.clone();
+            if let Some(store) = &self.store {
+                let _ = store.save_chat(&chat);
+            }
+        }
+        if locked && self.selected.as_deref() == Some(chat_id) {
+            self.selected = None;
+            self.draft.clear();
+        }
+        let msg = if locked {
+            self.tr("chat_locked_toast").to_string()
+        } else {
+            self.tr("chat_unlocked_toast").to_string()
+        };
+        self.show_toast(msg, false);
+    }
+
+    pub(super) fn pinned_text_for(&self, chat_id: &str) -> Option<String> {
+        let wa_id = self.pinned.get(chat_id)?;
+        let msgs = self.messages.get(chat_id)?;
+        let msg = msgs.iter().find(|m| &m.wa_id == wa_id || &m.id == wa_id)?;
+        if msg.text.trim().is_empty() {
+            Some(msg.text.clone())
+        } else {
+            Some(clip(&single_line(&msg.text), 90))
+        }
+    }
+
+    pub(super) fn request_pin_message(&mut self, msg: &Message, pin: bool) {
+        let Some(chat_id) = self.selected.clone() else {
+            return;
+        };
+        let Some(chat) = self.chats.iter().find(|c| c.id == chat_id).cloned() else {
+            return;
+        };
+        let wa_id = if msg.wa_id.is_empty() {
+            msg.id.clone()
+        } else {
+            msg.wa_id.clone()
+        };
+        if self.mode != Mode::Live {
+            if pin {
+                self.pinned.insert(chat_id.clone(), wa_id);
+            } else {
+                self.pinned.remove(&chat_id);
+            }
+            return;
+        }
+        let sent = self.backend.as_ref().is_some_and(|backend| {
+            backend.send(BackendCommand::PinMessage {
+                chat_jid: chat.id.clone(),
+                target_wa_id: wa_id,
+                target_sender: msg.sender_id.clone(),
+                from_me: msg.from_me,
+                is_group: chat.is_group,
+                pin,
+            })
+        });
+        if !sent {
+            let text = self.tr("msg_pin_failed").to_string();
+            self.show_toast(text, true);
+        }
+    }
+
+    pub(super) fn start_update_check(&mut self) {
+        if self.update_rx.is_some()
+            || matches!(
+                self.update_status,
+                UpdateStatus::Checking | UpdateStatus::Downloading
+            )
+        {
+            return;
+        }
+        self.update_status = UpdateStatus::Checking;
+        self.update_error = None;
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        let ctx = self.egui_ctx.clone();
+        std::thread::spawn(move || {
+            let result = update::check_latest();
+            let _ = tx.send(UpdateEvent::Checked(result));
+            ctx.request_repaint();
+        });
+    }
+
+    pub(super) fn start_update_download(&mut self) {
+        let Some(info) = self.update_info.clone() else {
+            return;
+        };
+        if matches!(
+            self.update_status,
+            UpdateStatus::Downloading | UpdateStatus::Ready
+        ) {
+            return;
+        }
+        self.update_status = UpdateStatus::Downloading;
+        self.update_error = None;
+        let data_dir = self.data_dir.clone();
+        let ctx = self.egui_ctx.clone();
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        std::thread::spawn(move || {
+            let dest = if update::supports_self_replace() {
+                update::pending_exe(&data_dir)
+            } else {
+                info.staged(&data_dir)
+            };
+            let result = update::download(&info.url, &dest).map(|_| (info.clone(), dest));
+            let _ = tx.send(UpdateEvent::Downloaded(result));
+            ctx.request_repaint();
+        });
+    }
+
+    pub(super) fn install_downloaded_update(&mut self) {
+        if !update::supports_self_replace() {
+            return;
+        }
+        if update::restart_app(&self.data_dir) {
+            std::process::exit(0);
+        }
+        let text = self.tr("update_install_failed").to_string();
+        self.update_error = Some(text);
+        self.egui_ctx.request_repaint();
+    }
+
+    pub(super) fn poll_update(&mut self) {
+        let mut events = Vec::new();
+        let mut disconnected = false;
+        if let Some(rx) = &self.update_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(event) => events.push(event),
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        for event in events {
+            match event {
+                UpdateEvent::Checked(Ok(Some(info))) => {
+                    self.update_info = Some(info);
+                    self.update_status = UpdateStatus::Available;
+                    self.update_banner_dismissed = false;
+                }
+                UpdateEvent::Checked(Ok(None)) => {
+                    self.update_status = UpdateStatus::Idle;
+                }
+                UpdateEvent::Checked(Err(_)) => {
+                    self.update_status = UpdateStatus::Error;
+                    self.update_error = Some(self.tr("update_error").to_string());
+                }
+                UpdateEvent::Downloaded(Ok((info, path))) => {
+                    self.update_info = Some(info);
+                    self.update_status = UpdateStatus::Ready;
+                    let path_text = path.display().to_string();
+                    let note = if update::supports_self_replace() {
+                        self.tr("update_ready").to_string()
+                    } else {
+                        self.tf("update_linux_ready", &[("path", &path_text)])
+                    };
+                    self.update_note = Some(note);
+                    self.update_banner_dismissed = false;
+                }
+                UpdateEvent::Downloaded(Err(err)) => {
+                    eprintln!("RustWA: update download failed: {err}");
+                    self.update_status = UpdateStatus::Error;
+                    self.update_error = Some(self.tr("update_error").to_string());
+                }
+            }
+        }
+        if disconnected {
+            self.update_rx = None;
+        } else if self.update_rx.is_some() {
+            self.egui_ctx
+                .request_repaint_after(Duration::from_millis(120));
+        }
     }
 
     // ----- paths and data loading ------------------------------------------------
@@ -527,7 +912,8 @@ impl RustwaApp {
                     || chat.name.to_lowercase().contains(&query)
                     || chat.last_preview.to_lowercase().contains(&query)
                     || chat.phone.to_lowercase().contains(&query);
-                tab_ok && filter_ok && search_ok
+                let visibility_ok = !chat.locked || self.show_locked;
+                tab_ok && filter_ok && search_ok && visibility_ok
             })
             .map(|(index, _)| index)
             .collect()
@@ -3621,6 +4007,25 @@ impl RustwaApp {
             BackendEvent::VideoReady { call_id: _, handle } => {
                 self.remote_video = Some(handle);
             }
+            BackendEvent::Pinned {
+                chat_id,
+                target_wa_id,
+                pinned,
+            } => {
+                if self.mode == Mode::Live {
+                    if pinned {
+                        self.pinned.insert(chat_id, target_wa_id);
+                    } else if self.pinned.get(&chat_id) == Some(&target_wa_id) {
+                        self.pinned.remove(&chat_id);
+                    }
+                    self.egui_ctx.request_repaint();
+                }
+            }
+            BackendEvent::PinFailed { chat_id: _, error } => {
+                eprintln!("RustWA: pin failed: {error}");
+                let text = self.tr("msg_pin_failed").to_string();
+                self.show_toast(text, true);
+            }
             BackendEvent::Status(record) => {
                 if self.mode != Mode::Live {
                     return;
@@ -3764,6 +4169,7 @@ impl eframe::App for RustwaApp {
         }
         self.process_pending_history();
         self.tick_demo();
+        self.poll_update();
         if let Some(key) = &self.playing_voice {
             if self.audio.is_playing(key) {
                 ctx.request_repaint_after(Duration::from_millis(80));
@@ -3801,7 +4207,9 @@ impl eframe::App for RustwaApp {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
 
-        if self.mode == Mode::Onboarding {
+        if self.locked_now {
+            self.render_lock_screen(ui);
+        } else if self.mode == Mode::Onboarding {
             self.render_onboarding(ui);
         } else {
             self.render_main(ui);
@@ -4030,6 +4438,29 @@ mod tests {
             history_progress: None,
             history_last: None,
             history_notified: false,
+            lang: Lang::En,
+            locked_now: false,
+            lock_salt: String::new(),
+            lock_hash: String::new(),
+            lock_input: String::new(),
+            lock_error: None,
+            show_locked: false,
+            locked_prompt_open: false,
+            locked_prompt_input: String::new(),
+            locked_prompt_error: None,
+            pw_current: String::new(),
+            pw_new: String::new(),
+            pw_confirm: String::new(),
+            pw_error: None,
+            pinned: HashMap::new(),
+            update_info: None,
+            update_status: UpdateStatus::Idle,
+            update_error: None,
+            update_note: None,
+            update_rx: None,
+            update_announce: None,
+            update_banner_dismissed: false,
+            auto_update: false,
         };
         (app, dir)
     }

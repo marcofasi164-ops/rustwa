@@ -29,6 +29,7 @@ enum RowAction {
     MarkRead,
     MarkUnread,
     ToggleBlock,
+    Lock,
 }
 
 enum BubbleAction {
@@ -45,6 +46,7 @@ enum BubbleAction {
     SaveMedia(String, MediaKind),
     OpenImage(String),
     OpenLink(String),
+    PinMessage(String, bool),
     JoinGroupInvite {
         group_jid: String,
         code: String,
@@ -56,6 +58,7 @@ enum BubbleAction {
 impl RustwaApp {
     pub(crate) fn render_main(&mut self, root: &mut Ui) {
         let p = self.pal();
+        self.render_update_banner(root, &p);
         let total = root.available_width();
         let list_width = ((total - RAIL_WIDTH) * 0.315).clamp(296.0, 388.0);
 
@@ -109,7 +112,7 @@ impl RustwaApp {
                 44.0,
                 self.nav == NavTab::Chats && !self.settings_open,
                 p,
-                "Chats",
+                self.tr("nav_chats"),
             ) {
                 nav_change = Some(NavTab::Chats);
             }
@@ -117,13 +120,13 @@ impl RustwaApp {
             let unread_total: u32 = self
                 .chats
                 .iter()
-                .filter(|chat| !chat.archived)
+                .filter(|chat| !chat.archived && (!chat.locked || self.show_locked))
                 .map(|chat| chat.unread)
                 .sum();
             let unread_tip = if unread_total > 0 {
-                format!("Unread ({unread_total})")
+                format!("{} ({unread_total})", self.tr("nav_unread"))
             } else {
-                "Unread".to_string()
+                self.tr("nav_unread").to_string()
             };
             if icon_button(
                 ui,
@@ -142,7 +145,7 @@ impl RustwaApp {
                 44.0,
                 self.nav == NavTab::Archived && !self.settings_open,
                 p,
-                "Archived",
+                self.tr("nav_archived"),
             ) {
                 nav_change = Some(NavTab::Archived);
             }
@@ -153,7 +156,7 @@ impl RustwaApp {
                 44.0,
                 self.nav == NavTab::Status && !self.settings_open,
                 p,
-                "Status",
+                self.tr("nav_status"),
             ) {
                 nav_change = Some(NavTab::Status);
             }
@@ -164,9 +167,30 @@ impl RustwaApp {
                 44.0,
                 self.sticker_picker_open,
                 p,
-                "Stickers",
+                self.tr("nav_stickers"),
             ) {
                 open_stickers = true;
+            }
+            if self.password_is_set() && self.chats.iter().any(|chat| chat.locked) {
+                ui.add_space(4.0);
+                let tip = self.tr("locked_chats");
+                if icon_button(ui, Icon::Lock, 44.0, self.show_locked, p, tip) {
+                    if self.show_locked {
+                        self.show_locked = false;
+                        if self
+                            .selected
+                            .as_deref()
+                            .and_then(|id| self.chats.iter().find(|chat| chat.id == id))
+                            .is_some_and(|chat| chat.locked)
+                        {
+                            self.selected = None;
+                        }
+                    } else {
+                        self.locked_prompt_open = true;
+                        self.locked_prompt_input.clear();
+                        self.locked_prompt_error = None;
+                    }
+                }
             }
 
             let reserve = 150.0;
@@ -174,15 +198,22 @@ impl RustwaApp {
             ui.add_space(spacer);
 
             let theme_tip = if self.dark {
-                "Switch to light theme"
+                self.tr("nav_theme_light")
             } else {
-                "Switch to dark theme"
+                self.tr("nav_theme_dark")
             };
             if icon_button(ui, Icon::Theme, 40.0, false, p, theme_tip) {
                 self.toggle_theme();
             }
             ui.add_space(2.0);
-            if icon_button(ui, Icon::Settings, 40.0, self.settings_open, p, "Settings") {
+            if icon_button(
+                ui,
+                Icon::Settings,
+                40.0,
+                self.settings_open,
+                p,
+                self.tr("nav_settings"),
+            ) {
                 self.settings_open = true;
             }
             ui.add_space(8.0);
@@ -190,7 +221,7 @@ impl RustwaApp {
                 ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
             let avatar_resp = avatar_resp
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Profile & settings");
+                .on_hover_text(self.tr("nav_profile"));
             draw_avatar(
                 ui.painter(),
                 avatar_rect.center(),
@@ -232,10 +263,14 @@ impl RustwaApp {
         ui.horizontal(|ui| {
             ui.add_space(16.0);
             ui.vertical(|ui| {
-                ui.label(RichText::new("Chats").font(bold(23.0)).color(p.heading));
+                ui.label(
+                    RichText::new(self.tr("chats"))
+                        .font(bold(23.0))
+                        .color(p.heading),
+                );
                 ui.horizontal(|ui| {
                     let (dot_color, status_line) = match self.mode {
-                        Mode::Demo => (p.accent, "Demo · local chats only".to_string()),
+                        Mode::Demo => (p.accent, self.tr("demo_status").to_string()),
                         Mode::Live => {
                             let dot = if self.history_syncing {
                                 p.accent
@@ -250,15 +285,17 @@ impl RustwaApp {
                             };
                             let label = if self.history_syncing {
                                 match self.history_progress {
-                                    Some(progress) => format!("Syncing chats… {progress}%"),
-                                    None => "Syncing chats…".to_string(),
+                                    Some(progress) => {
+                                        format!("{} {progress}%", self.tr("syncing"))
+                                    }
+                                    None => self.tr("syncing").to_string(),
                                 }
                             } else {
                                 format!("WhatsApp · {}", self.connection.label())
                             };
                             (dot, label)
                         }
-                        Mode::Onboarding => (p.muted, "Not linked".to_string()),
+                        Mode::Onboarding => (p.muted, self.tr("not_linked").to_string()),
                     };
                     let (r, _) = ui.allocate_exact_size(vec2(10.0, 12.0), Sense::hover());
                     ui.painter().circle_filled(r.center(), 3.5, dot_color);
@@ -271,15 +308,15 @@ impl RustwaApp {
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(10.0);
-                if icon_button(ui, Icon::Plus, 36.0, false, p, "New chat") {
+                if icon_button(ui, Icon::Plus, 36.0, false, p, self.tr("new_chat")) {
                     open_new = true;
                 }
                 ui.add_space(2.0);
-                if icon_button(ui, Icon::Chats, 36.0, false, p, "New group") {
+                if icon_button(ui, Icon::Chats, 36.0, false, p, self.tr("new_group")) {
                     open_group = true;
                 }
                 ui.add_space(2.0);
-                if icon_button(ui, Icon::Theme, 36.0, false, p, "Toggle theme") {
+                if icon_button(ui, Icon::Theme, 36.0, false, p, self.tr("toggle_theme")) {
                     toggle_theme = true;
                 }
             });
@@ -289,44 +326,45 @@ impl RustwaApp {
         let search_outer = (list_width - 28.0).max(120.0);
         ui.horizontal(|ui| {
             ui.add_space(14.0);
-            Frame::new()
-                .fill(p.input_bg)
-                .corner_radius(20)
-                .inner_margin(Margin::symmetric(12, 7))
-                .show(ui, |ui| {
-                    ui.set_width(search_outer - 24.0);
-                    ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                        draw_icon(ui.painter(), Icon::Search, r.center(), 16.0, p.muted, 1.6);
-                        ui.add_space(2.0);
-                        ui.add(
-                            TextEdit::singleline(&mut self.search)
-                                .frame(Frame::NONE)
-                                .font(regular(14.5))
-                                .text_color(p.heading)
-                                .hint_text("Search or start a new chat")
-                                .desired_width(ui.available_width()),
-                        );
-                    });
-                });
+                                let search_hint = self.tr("search_placeholder");
+                    Frame::new()
+                        .fill(p.input_bg)
+                        .corner_radius(20)
+                        .inner_margin(Margin::symmetric(12, 7))
+                        .show(ui, |ui| {
+                            ui.set_width(search_outer - 24.0);
+                            ui.horizontal(|ui| {
+                                let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                                draw_icon(ui.painter(), Icon::Search, r.center(), 16.0, p.muted, 1.6);
+                                ui.add_space(2.0);
+                                ui.add(
+                                    TextEdit::singleline(&mut self.search)
+                                        .frame(Frame::NONE)
+                                        .font(regular(14.5))
+                                        .text_color(p.heading)
+                                        .hint_text(search_hint)
+                                        .desired_width(ui.available_width()),
+                                );
+                            });
+                        });
         });
 
         ui.add_space(9.0);
         let result_count = self.filtered_indices().len();
         ui.horizontal(|ui| {
             ui.add_space(14.0);
-            if filter_chip(ui, "All", self.filter == ChatFilter::All, p) {
+            if filter_chip(ui, self.tr("all"), self.filter == ChatFilter::All, p) {
                 self.filter = ChatFilter::All;
             }
-            if filter_chip(ui, "Groups", self.filter == ChatFilter::Groups, p) {
+            if filter_chip(ui, self.tr("groups"), self.filter == ChatFilter::Groups, p) {
                 self.filter = ChatFilter::Groups;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(14.0);
                 let label = if result_count == 1 {
-                    "1 chat".to_string()
+                    self.tr("chats_one").to_string()
                 } else {
-                    format!("{result_count} chats")
+                    self.tf("chats_many", &[("n", &result_count.to_string())])
                 };
                 ui.label(RichText::new(label).font(regular(12.0)).color(p.faint));
             });
@@ -352,20 +390,20 @@ impl RustwaApp {
         let empty_detail;
         match self.nav {
             NavTab::Chats if !self.search.trim().is_empty() => {
-                empty_title = "No chats found";
-                empty_detail = "Try a different name, number or message.";
+                empty_title = self.tr("no_chats_found");
+                empty_detail = self.tr("no_chats_found_detail");
             }
             NavTab::Chats => {
-                empty_title = "No chats yet";
-                empty_detail = "Start a new chat to send your first message.";
+                empty_title = self.tr("no_chats_yet");
+                empty_detail = self.tr("no_chats_yet_detail");
             }
             NavTab::Unread => {
-                empty_title = "You are all caught up";
-                empty_detail = "New unread messages will show up here.";
+                empty_title = self.tr("caught_up");
+                empty_detail = self.tr("caught_up_detail");
             }
             NavTab::Archived => {
-                empty_title = "No archived chats";
-                empty_detail = "Archived chats stay out of your main list.";
+                empty_title = self.tr("no_archived");
+                empty_detail = self.tr("no_archived_detail");
             }
             NavTab::Status => {
                 empty_title = "No status updates";
@@ -405,8 +443,17 @@ impl RustwaApp {
                             .is_some_and(|until| *until > Instant::now());
                     let avatar = self.avatars.get(&chat.id);
                     let blocked = self.is_chat_blocked(&chat.id);
-                    let (clicked, action) =
-                        chat_row(ui, chat, avatar, is_selected, is_typing, blocked, now, p);
+                    let (clicked, action) = chat_row(
+                        ui,
+                        chat,
+                        avatar,
+                        is_selected,
+                        is_typing,
+                        blocked,
+                        now,
+                        p,
+                        self.lang,
+                    );
                     if clicked {
                         open_id = Some(chat.id.clone());
                     }
@@ -437,6 +484,7 @@ impl RustwaApp {
                     RowAction::MarkRead => self.set_read(&chat.id, 0),
                     RowAction::MarkUnread => self.set_read(&chat.id, 1),
                     RowAction::ToggleBlock => self.toggle_block_chat(&chat.id),
+                    RowAction::Lock => self.toggle_lock_chat(&chat.id),
                 }
             }
         }
@@ -829,24 +877,25 @@ impl RustwaApp {
                                 .is_some_and(|until| *until > Instant::now());
                         let is_blocked = self.is_chat_blocked(&chat.id);
                         let subtitle = if is_blocked {
-                            "Blocked".to_string()
+                            self.tr("blocked").to_string()
                         } else if is_typing {
-                            "typing…".to_string()
+                            self.tr("typing").to_string()
                         } else {
                             match self.mode {
-                                Mode::Demo => {
-                                    "Demo conversation · replies are simulated".to_string()
-                                }
+                                Mode::Demo => self.tr("subtitle_demo").to_string(),
                                 Mode::Live => {
                                     if self.connection != ConnectionState::Connected {
-                                        format!("Not connected · {}", self.connection.label())
+                                        self.tf(
+                                            "subtitle_not_connected",
+                                            &[("status", self.connection.label())],
+                                        )
                                     } else if chat.is_group {
-                                        "Group · end-to-end encrypted".to_string()
+                                        self.tr("subtitle_group").to_string()
                                     } else if self.presence.get(&chat.id).copied().unwrap_or(false)
                                     {
-                                        "online".to_string()
+                                        self.tr("subtitle_online").to_string()
                                     } else {
-                                        "End-to-end encrypted".to_string()
+                                        self.tr("subtitle_e2e").to_string()
                                     }
                                 }
                                 Mode::Onboarding => String::new(),
@@ -867,7 +916,7 @@ impl RustwaApp {
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(10.0);
-                        if ui.button("Video").clicked() {
+                        if icon_button(ui, Icon::VideoCall, 36.0, false, p, self.tr("video_call")) {
                             if let Some(backend) = &self.backend {
                                 backend.send(crate::model::BackendCommand::StartCall {
                                     chat_jid: chat.id.clone(),
@@ -875,7 +924,7 @@ impl RustwaApp {
                                 });
                             }
                         }
-                        if ui.button("Call").clicked() {
+                        if icon_button(ui, Icon::Phone, 36.0, false, p, self.tr("call")) {
                             if let Some(backend) = &self.backend {
                                 backend.send(crate::model::BackendCommand::StartCall {
                                     chat_jid: chat.id.clone(),
@@ -889,7 +938,7 @@ impl RustwaApp {
                             36.0,
                             self.chat_search_open,
                             p,
-                            "Search in chat",
+                            self.tr("search_chat"),
                         ) {
                             toggle_search = true;
                         }
@@ -900,9 +949,9 @@ impl RustwaApp {
                             chat.pinned,
                             p,
                             if chat.pinned {
-                                "Unpin chat"
+                                self.tr("unpin_chat")
                             } else {
-                                "Pin chat"
+                                self.tr("pin_chat")
                             },
                         ) {
                             toggle_pin = true;
@@ -918,6 +967,33 @@ impl RustwaApp {
                     Stroke::new(1.0, p.border),
                 );
             });
+
+        if self.pinned.contains_key(&chat.id) {
+            let preview = self
+                .pinned_text_for(&chat.id)
+                .filter(|text| !text.trim().is_empty())
+                .unwrap_or_else(|| self.tr("pinned_banner").to_string());
+            Panel::top("rustwa_pinned_banner")
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(
+                    Frame::NONE
+                        .fill(p.panel)
+                        .inner_margin(Margin::symmetric(14, 7)),
+                )
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                        draw_icon(ui.painter(), Icon::Pin, r.center(), 14.0, p.accent, 1.6);
+                        ui.label(
+                            RichText::new(self.tr("pinned_banner"))
+                                .font(bold(12.0))
+                                .color(p.accent),
+                        );
+                        ui.label(RichText::new(preview).font(regular(12.5)).color(p.muted));
+                    });
+                });
+        }
 
         if self.chat_search_open {
             Panel::top("rustwa_chat_search")
@@ -1209,9 +1285,9 @@ impl RustwaApp {
         let notice_bg = if p.dark { c(0x182229) } else { c(0xFFF3C4) };
         let notice_fg = if p.dark { p.muted } else { c(0x54656F) };
         let notice_text = if demo {
-            "Demo conversation · messages stay on this device"
+            self.tr("demo_pill")
         } else {
-            "Messages are end-to-end encrypted"
+            self.tr("e2e_pill")
         };
         ui.add_space(8.0);
         centered_pill(
@@ -1245,29 +1321,29 @@ impl RustwaApp {
                         ui.add_space(10.0);
                         if !query.is_empty() {
                             ui.label(
-                                RichText::new("No matching messages")
+                                RichText::new(self.tr("no_match"))
                                     .font(bold(16.0))
                                     .color(p.heading),
                             );
                             ui.add_space(2.0);
                             ui.label(
-                                RichText::new("Try a different word or close the search.")
+                                RichText::new(self.tr("no_match_detail"))
                                     .font(regular(13.0))
                                     .color(p.muted),
                             );
                         } else {
                             ui.label(
-                                RichText::new("Start the conversation")
+                                RichText::new(self.tr("start_conv"))
                                     .font(bold(16.0))
                                     .color(p.heading),
                             );
                             ui.add_space(2.0);
                             let detail = if demo {
-                                "Send a message below. The reply is generated on this computer."
+                                self.tr("start_demo_detail")
                             } else if chat.is_group {
-                                "Send a message to this group."
+                                self.tr("start_group_detail")
                             } else {
-                                "Send a message to start the chat."
+                                self.tr("start_dm_detail")
                             };
                             ui.label(RichText::new(detail).font(regular(13.0)).color(p.muted));
                         }
@@ -1395,6 +1471,10 @@ impl RustwaApp {
                     } else {
                         None
                     };
+                    let is_pinned = self
+                        .pinned
+                        .get(&chat.id)
+                        .is_some_and(|pinned| pinned == key || pinned == &msg.id);
                     if let Some(action) = message_bubble(
                         ui,
                         msg,
@@ -1405,6 +1485,8 @@ impl RustwaApp {
                         &reply_sender,
                         playing,
                         audio_progress,
+                        self.lang,
+                        is_pinned,
                     ) {
                         bubble_actions.push(action);
                     }
@@ -1515,6 +1597,15 @@ impl RustwaApp {
                 BubbleAction::OpenLink(url) => {
                     ui::open_url(&url);
                 }
+                BubbleAction::PinMessage(key, pin) => {
+                    if let Some(msg) = self.messages.get(&chat.id).and_then(|list| {
+                        list.iter()
+                            .find(|m| (!m.wa_id.is_empty() && m.wa_id == key) || m.id == key)
+                            .cloned()
+                    }) {
+                        self.request_pin_message(&msg, pin);
+                    }
+                }
                 BubbleAction::JoinGroupInvite {
                     group_jid,
                     code,
@@ -1574,9 +1665,12 @@ impl RustwaApp {
                                 ui.set_width((ui.available_width() - 36.0).max(120.0));
                                 ui.vertical(|ui| {
                                     ui.label(
-                                        RichText::new(format!("Reply to {}", reply.sender_name))
-                                            .font(bold(12.0))
-                                            .color(p.accent),
+                                        RichText::new(self.tf(
+                                            "reply_to",
+                                            &[("name", &reply.sender_name)],
+                                        ))
+                                        .font(bold(12.0))
+                                        .color(p.accent),
                                     );
                                     let preview: String = reply.text.chars().take(90).collect();
                                     ui.label(
@@ -1671,11 +1765,12 @@ impl RustwaApp {
                         .inner_margin(Margin::symmetric(16, 8))
                         .show(ui, |ui| {
                             ui.set_width(input_inner_w);
+                            let type_hint = self.tr("type_message");
                             let edit = TextEdit::multiline(&mut self.draft)
                                 .frame(Frame::NONE)
                                 .font(regular(15.0))
                                 .text_color(p.heading)
-                                .hint_text("Type a message")
+                                .hint_text(type_hint)
                                 .desired_width(f32::INFINITY)
                                 .desired_rows(1)
                                 .lock_focus(true);
@@ -1715,11 +1810,11 @@ impl RustwaApp {
                         ui.allocate_exact_size(vec2(send_w, send_w), Sense::click());
                     let send_resp = send_resp.on_hover_cursor(CursorIcon::PointingHand);
                     let send_resp = if draft_ready {
-                        send_resp.on_hover_text("Send message")
+                        send_resp                        .on_hover_text(self.tr("send_message"))
                     } else if !can_send_transport {
-                        send_resp.on_hover_text("Connect to WhatsApp to send")
+                        send_resp.on_hover_text(self.tr("connect_to_send"))
                     } else {
-                        send_resp.on_hover_text("Type a message first")
+                        send_resp.on_hover_text(self.tr("type_first"))
                     };
                     let bg = if draft_ready {
                         if send_resp.hovered() {
@@ -1749,15 +1844,12 @@ impl RustwaApp {
                 ui.horizontal(|ui| {
                     ui.add_space(44.0);
                     let hint = match self.mode {
-                        Mode::Demo => {
-                            "Enter to send · Shift+Enter for a new line · Demo replies are local"
-                                .to_string()
-                        }
+                        Mode::Demo => self.tr("enter_hint_demo").to_string(),
                         Mode::Live if self.connection == ConnectionState::Connected => {
-                            "Enter to send · Shift+Enter for a new line".to_string()
+                            self.tr("enter_hint").to_string()
                         }
                         Mode::Live => {
-                            format!("{} — messages cannot be sent yet", self.connection.label())
+                            format!("{} — {}", self.connection.label(), self.tr("connect_to_send"))
                         }
                         Mode::Onboarding => String::new(),
                     };
@@ -2086,6 +2178,7 @@ fn chat_row(
     blocked: bool,
     now: i64,
     p: &Palette,
+    lang: Lang,
 ) -> (bool, Option<RowAction>) {
     let width = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 74.0), Sense::click());
@@ -2154,14 +2247,18 @@ fn chat_row(
         0.0
     };
 
-    // Pin marker.
-    let pin_w = if chat.pinned {
-        let pin_center = Pos2::new(right - time_w - 13.0, rect.top() + 23.0);
+    // Pin / lock marker.
+    let mut pin_w = 0.0;
+    if chat.pinned {
+        let pin_center = Pos2::new(right - time_w - 13.0 - pin_w, rect.top() + 23.0);
         draw_icon(&painter, Icon::Pin, pin_center, 12.0, p.faint, 1.5);
-        20.0
-    } else {
-        0.0
-    };
+        pin_w += 20.0;
+    }
+    if chat.locked {
+        let lock_center = Pos2::new(right - time_w - 13.0 - pin_w, rect.top() + 23.0);
+        draw_icon(&painter, Icon::Lock, lock_center, 12.0, p.accent, 1.5);
+        pin_w += 20.0;
+    }
 
     // Name, shortened with an ellipsis so it never runs into the time or pin.
     let name_max = (right - time_w - pin_w - 6.0 - text_left).max(20.0);
@@ -2180,11 +2277,11 @@ fn chat_row(
 
     // Last message preview.
     let preview_text = if blocked {
-        "Blocked contact".to_string()
+        i18n::t(lang, "blocked_contact").to_string()
     } else if typing {
-        "typing…".to_string()
+        i18n::t(lang, "typing").to_string()
     } else if chat.last_preview.is_empty() {
-        "No messages yet".to_string()
+        i18n::t(lang, "no_messages").to_string()
     } else {
         chat.last_preview.clone()
     };
@@ -2214,38 +2311,48 @@ fn chat_row(
     let mut action: Option<RowAction> = None;
     resp.context_menu(|ui| {
         let pin_label = if chat.pinned {
-            "Unpin chat"
+            i18n::t(lang, "menu_unpin")
         } else {
-            "Pin chat"
+            i18n::t(lang, "menu_pin")
         };
         if ui.button(pin_label).clicked() {
             action = Some(RowAction::Pin);
             ui.close();
         }
         let archive_label = if chat.archived {
-            "Unarchive chat"
+            i18n::t(lang, "menu_unarchive")
         } else {
-            "Archive chat"
+            i18n::t(lang, "menu_archive")
         };
         if ui.button(archive_label).clicked() {
             action = Some(RowAction::Archive);
             ui.close();
         }
         if chat.unread > 0 {
-            if ui.button("Mark as read").clicked() {
+            if ui.button(i18n::t(lang, "menu_mark_read")).clicked() {
                 action = Some(RowAction::MarkRead);
                 ui.close();
             }
-        } else if ui.button("Mark as unread").clicked() {
+        } else if ui.button(i18n::t(lang, "menu_mark_unread")).clicked() {
             action = Some(RowAction::MarkUnread);
+            ui.close();
+        }
+        ui.separator();
+        let lock_label = if chat.locked {
+            i18n::t(lang, "menu_unlock")
+        } else {
+            i18n::t(lang, "menu_lock")
+        };
+        if ui.button(lock_label).clicked() {
+            action = Some(RowAction::Lock);
             ui.close();
         }
         if !chat.is_group {
             ui.separator();
             let block_label = if blocked {
-                "Unblock contact"
+                i18n::t(lang, "menu_unblock")
             } else {
-                "Block contact"
+                i18n::t(lang, "menu_block")
             };
             if ui.button(block_label).clicked() {
                 action = Some(RowAction::ToggleBlock);
@@ -2498,6 +2605,8 @@ fn message_bubble(
     reply_sender: &str,
     playing: bool,
     audio_progress: Option<(f32, u64, u64)>,
+    lang: Lang,
+    is_pinned: bool,
 ) -> Option<BubbleAction> {
     let avail_w = ui.available_width();
     let max_bubble_w = ((avail_w - side * 2.0) * 0.74).clamp(190.0, 560.0);
@@ -3361,12 +3470,23 @@ fn message_bubble(
                 }
             });
             ui.separator();
-            if ui.button("Reply").clicked() {
+            if ui.button(i18n::t(lang, "msg_reply")).clicked() {
                 menu_action = Some(BubbleAction::Reply(key.clone()));
                 ui.close();
             }
+            if !msg.wa_id.is_empty() {
+                let pin_label = if is_pinned {
+                    i18n::t(lang, "msg_unpin")
+                } else {
+                    i18n::t(lang, "msg_pin")
+                };
+                if ui.button(pin_label).clicked() {
+                    menu_action = Some(BubbleAction::PinMessage(key.clone(), !is_pinned));
+                    ui.close();
+                }
+            }
         }
-        if has_copy && ui.button("Copy text").clicked() {
+        if has_copy && ui.button(i18n::t(lang, "msg_copy")).clicked() {
             copy = true;
             ui.close();
         }
@@ -3381,15 +3501,18 @@ fn message_bubble(
                 ui.close();
             }
         }
-        if msg.from_me && ui.button("Edit").clicked() {
+        if msg.from_me && ui.button(i18n::t(lang, "msg_edit")).clicked() {
             menu_action = Some(BubbleAction::Edit(key.clone()));
             ui.close();
         }
-        if ui.button("Delete for me").clicked() {
+        if ui.button(i18n::t(lang, "msg_delete_me")).clicked() {
             menu_action = Some(BubbleAction::DeleteLocal(key.clone()));
             ui.close();
         }
-        if !is_deleted && !msg.wa_id.is_empty() && ui.button("Delete for everyone").clicked() {
+        if !is_deleted
+            && !msg.wa_id.is_empty()
+            && ui.button(i18n::t(lang, "msg_delete_all")).clicked()
+        {
             menu_action = Some(BubbleAction::DeleteEveryone(key.clone()));
             ui.close();
         }

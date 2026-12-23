@@ -46,6 +46,7 @@ impl Store {
                 pinned       INTEGER NOT NULL DEFAULT 0,
                 archived     INTEGER NOT NULL DEFAULT 0,
                 muted        INTEGER NOT NULL DEFAULT 0,
+                locked       INTEGER NOT NULL DEFAULT 0,
                 last_preview TEXT NOT NULL DEFAULT '',
                 last_time    INTEGER NOT NULL DEFAULT 0
             );
@@ -115,6 +116,9 @@ impl Store {
             );
             "#,
         )?;
+        if !Self::has_column(&conn, "chats", "locked")? {
+            conn.execute_batch("ALTER TABLE chats ADD COLUMN locked INTEGER NOT NULL DEFAULT 0")?;
+        }
         // Add media columns to databases created by older versions of RustWA.
         for ddl in [
             "kind TEXT NOT NULL DEFAULT 'text'",
@@ -173,7 +177,7 @@ impl Store {
     pub fn load_chats(&self) -> Result<Vec<Chat>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, phone, is_group, color, unread, pinned, archived, muted,
-                    last_preview, last_time
+                    last_preview, last_time, locked
              FROM chats",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -189,6 +193,7 @@ impl Store {
                 muted: row.get::<_, i64>(8)? != 0,
                 last_preview: row.get(9)?,
                 last_time: row.get(10)?,
+                locked: row.get::<_, i64>(11)? != 0,
             })
         })?;
         let mut chats = Vec::new();
@@ -201,8 +206,8 @@ impl Store {
     pub fn save_chat(&self, chat: &Chat) -> Result<()> {
         self.conn.execute(
             "INSERT INTO chats (id, name, phone, is_group, color, unread, pinned, archived, muted,
-                                last_preview, last_time)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                                last_preview, last_time, locked)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 phone = excluded.phone,
@@ -213,7 +218,8 @@ impl Store {
                 archived = excluded.archived,
                 muted = excluded.muted,
                 last_preview = excluded.last_preview,
-                last_time = excluded.last_time",
+                last_time = excluded.last_time,
+                locked = excluded.locked",
             params![
                 chat.id,
                 chat.name,
@@ -226,6 +232,7 @@ impl Store {
                 chat.muted as i64,
                 chat.last_preview,
                 chat.last_time,
+                chat.locked as i64,
             ],
         )?;
         Ok(())

@@ -45,6 +45,19 @@ It builds and runs on Windows and Linux.
   small chunks per frame so the window stays responsive during pairing.
 - **New chat**: start a one-to-one chat by phone number in live mode, or create
   a local chat in demo mode.
+- **Languages**: English, Italian, French, German, and Russian. Pick the
+  language in **Settings → Language**.
+- **App lock and locked chats**: set a password in **Settings → App lock** to
+  lock RustWA at start. Chats you lock from their menu stay hidden until you
+  unlock the locked chats with the password.
+- **Pinned messages**: pin or unpin a message from its menu and see the pinned
+  message banner at the top of the chat. Call log entries use phone and video
+  symbols, and the chat header uses phone and video icons.
+- **Calls**: voice and video calls with microphone and camera support.
+- **Auto-update**: RustWA checks GitHub Releases at start, downloads the new
+  version for Windows and installs it on restart, and shows an announcement
+  banner after an update. On Linux it downloads the new `.deb` package and
+  shows the install command.
 - **Background network runtime**: WhatsApp networking runs on a separate Tokio
   thread so the interface stays responsive.
 
@@ -86,8 +99,8 @@ It builds and runs on Windows and Linux.
 Prebuilt packages are on the [Releases page](https://github.com/marcofasi164-ops/rustwa/releases):
 
 ```bash
-wget https://github.com/marcofasi164-ops/rustwa/releases/latest/download/rustwa_0.1.0_amd64.deb
-sudo apt install ./rustwa_0.1.0_amd64.deb
+wget https://github.com/marcofasi164-ops/rustwa/releases/latest/download/rustwa_0.2.0_amd64.deb
+sudo apt install ./rustwa_0.2.0_amd64.deb
 rustwa
 ```
 
@@ -105,7 +118,7 @@ Build the `.deb` from a Linux release binary:
 
 ```bash
 python3 packaging/build_deb.py --binary target/release/rustwa
-# output: dist/rustwa_0.1.0_amd64.deb
+# output: dist/rustwa_0.2.0_amd64.deb
 ```
 
 The binary is written to:
@@ -174,6 +187,10 @@ welcome screen; locally stored chat history stays on the computer.
 
 ## Limitations
 
+- Meta AI and Muse AI are not included: they are not part of the WhatsApp Web
+  protocol used by the linked-device library.
+- The app lock protects the interface with a local password and hides locked
+  chats in the UI. It does not encrypt the SQLite files on disk.
 - Photos, stickers, and voice messages can be received and viewed. Sending
   media is not supported. Video and document messages are shown as labels with
   their caption or file name, without downloading the file. Voice notes open in
@@ -208,6 +225,8 @@ welcome screen; locally stored chat history stays on the computer.
 | `src/backend.rs` | Background Tokio runtime and WhatsApp client callbacks. |
 | `src/store.rs` | SQLite schema and queries. |
 | `src/model.rs` | Shared data types and formatting helpers. |
+| `src/i18n.rs` | Interface translations (English, Italian, French, German, Russian). |
+| `src/update.rs` | GitHub release check, download, and Windows self-replace. |
 | `src/demo.rs` | Demo chats and scripted replies. |
 | `src/theme.rs` | Light/dark palettes and font setup. |
 | `assets/NotoEmoji.ttf` | Bundled monochrome emoji font (SIL OFL 1.1). |

@@ -46,6 +46,8 @@ pub struct Chat {
     pub pinned: bool,
     pub archived: bool,
     pub muted: bool,
+    /// Hidden from the chat list and protected by the app password.
+    pub locked: bool,
     pub last_preview: String,
     pub last_time: i64,
 }
@@ -69,6 +71,7 @@ impl Chat {
             pinned: false,
             archived: false,
             muted: false,
+            locked: false,
             last_preview: String::new(),
             last_time: 0,
         }
@@ -362,6 +365,16 @@ pub enum BackendEvent {
         call_id: String,
         handle: std::sync::Arc<std::sync::Mutex<Option<(usize, usize, Vec<u8>)>>>,
     },
+    /// A message was pinned or unpinned in a chat.
+    Pinned {
+        chat_id: String,
+        target_wa_id: String,
+        pinned: bool,
+    },
+    PinFailed {
+        chat_id: String,
+        error: String,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -475,6 +488,14 @@ pub enum BackendCommand {
     HangupCall {
         call_id: String,
     },
+    PinMessage {
+        chat_jid: String,
+        target_wa_id: String,
+        target_sender: String,
+        from_me: bool,
+        is_group: bool,
+        pin: bool,
+    },
 }
 
 /// Stable file name for a downloaded media message.
@@ -560,6 +581,10 @@ pub fn name_from_jid(jid: &str) -> String {
     if let Some(user) = jid.strip_suffix("@g.us") {
         return format!("Group {}", short_id(user));
     }
+    if jid.ends_with("@lid") {
+        // LID numbers are internal identifiers, not phone numbers.
+        return "Contact".to_string();
+    }
     let user = jid.split('@').next().unwrap_or(jid);
     let user = user.split(':').next().unwrap_or(user);
     let digits: String = user.chars().filter(|c| c.is_ascii_digit()).collect();
@@ -577,6 +602,9 @@ pub fn name_from_jid(jid: &str) -> String {
 }
 
 pub fn phone_from_jid(jid: &str) -> String {
+    if jid.ends_with("@lid") || jid.ends_with("@g.us") || jid.ends_with("@broadcast") {
+        return String::new();
+    }
     let user = jid.split('@').next().unwrap_or(jid);
     let digits: String = user.chars().filter(|c| c.is_ascii_digit()).collect();
     if digits.is_empty() {

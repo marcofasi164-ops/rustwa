@@ -264,6 +264,30 @@ async fn run_backend(
                         }
                         return;
                     }
+                    if let Some(pin) = base.pin_in_chat_message.as_option() {
+                        let target_wa_id = pin
+                            .key
+                            .as_option()
+                            .and_then(|key| key.id.clone())
+                            .unwrap_or_default();
+                        let pinned = !matches!(
+                            pin.r#type,
+                            Some(wa::message::pin_in_chat_message::Type::UnpinForAll)
+                        );
+                        if !target_wa_id.is_empty() {
+                            let chat_id = normalize_jid(&info.source.chat.to_string());
+                            emit(
+                                &tx,
+                                &ctx,
+                                BackendEvent::Pinned {
+                                    chat_id,
+                                    target_wa_id,
+                                    pinned,
+                                },
+                            );
+                        }
+                        return;
+                    }
                     if let Some(protocol) = base.protocol_message.as_option() {
                         if matches!(
                             protocol.r#type,
@@ -331,6 +355,30 @@ async fn run_backend(
                                 priority: 1,
                             }]),
                         );
+                    }
+                    // LID senders have no phone number; ask WhatsApp who they are so
+                    // names and aliases replace the internal LID identifier.
+                    if !from_me {
+                        let mut lids: Vec<String> = Vec::new();
+                        if sender_id.ends_with("@lid") {
+                            lids.push(sender_id.clone());
+                        }
+                        if chat_id.ends_with("@lid") && chat_id != sender_id {
+                            lids.push(chat_id.clone());
+                        }
+                        if !lids.is_empty() {
+                            let client = mctx.client.clone();
+                            let tx_lid = tx.clone();
+                            let ctx_lid = ctx.clone();
+                            let hint = if push_name.is_empty() {
+                                None
+                            } else {
+                                Some(push_name.clone())
+                            };
+                            tokio::spawn(async move {
+                                resolve_lid_contacts(client, tx_lid, ctx_lid, lids, hint).await;
+                            });
+                        }
                     }
                     let chat_name = if !is_group && !from_me {
                         Some(sender_name.clone())
@@ -1209,6 +1257,41 @@ async fn run_backend(
                             emit(&tx, &ctx, BackendEvent::CallEnded { call_id, reason: "hangup".to_string() });
                         });
                     }
+                    Some(BackendCommand::PinMessage { chat_jid, target_wa_id, target_sender, from_me, is_group, pin }) => {
+                        let client = client.clone();
+                        let tx = tx.clone();
+                        let ctx = egui_ctx.clone();
+                        tokio::spawn(async move {
+                            let chat_id = normalize_jid(&chat_jid);
+                            let Ok(chat) = chat_jid.parse::<Jid>() else {
+                                emit(&tx, &ctx, BackendEvent::PinFailed { chat_id, error: "Invalid chat address".to_string() });
+                                return;
+                            };
+                            let mut key = wa::MessageKey::default();
+                            key.remote_jid = Some(chat_jid.clone());
+                            key.from_me = Some(from_me);
+                            key.id = Some(target_wa_id.clone());
+                            if is_group {
+                                let participant = if from_me {
+                                    client.pn().map(|jid| jid.to_string()).unwrap_or_default()
+                                } else {
+                                    target_sender
+                                };
+                                if !participant.is_empty() {
+                                    key.participant = Some(participant);
+                                }
+                            }
+                            let result = if pin {
+                                client.pin_message_raw(chat, key, whatsapp_rust::send::PinDuration::Days7).await
+                            } else {
+                                client.unpin_message_raw(chat, key).await
+                            };
+                            match result {
+                                Ok(_) => emit(&tx, &ctx, BackendEvent::Pinned { chat_id, target_wa_id, pinned: pin }),
+                                Err(err) => emit(&tx, &ctx, BackendEvent::PinFailed { chat_id, error: err.to_string() }),
+                            }
+                        });
+                    }
                     Some(BackendCommand::Logout) => {
                         let client = client.clone();
                         tokio::spawn(async move {
@@ -1334,10 +1417,9 @@ fn history_bundle(lazy: &LazyHistorySync, self_ids: &[String]) -> HistoryBundle 
                     .clone()
                     .filter(|s| !s.trim().is_empty())
             });
-        if !is_group {
-            if let Some(name) = chat_name.as_deref() {
-                remember_name(&mut names, &chat_id, name, 1);
-            }
+        if let Some(name) = chat_name.as_deref() {
+            // Group subjects are strong names; direct chat names are push names.
+            remember_name(&mut names, &chat_id, name, if is_group { 2 } else { 1 });
         }
         for item in &conversation.messages {
             let Some(web) = item.message.as_option() else {
@@ -1449,6 +1531,30 @@ async fn sync_contacts(
                 AppStateResyncMode::Snapshot,
             )
             .await;
+    }
+
+    // Group subjects arrive separately from chat history.
+    match client.groups().list_participating().await {
+        Ok(groups) => {
+            let names: Vec<ContactNameRecord> = groups
+                .into_iter()
+                .filter_map(|group| {
+                    let subject = group.subject?.trim().to_string();
+                    if subject.is_empty() {
+                        return None;
+                    }
+                    Some(ContactNameRecord {
+                        jids: vec![normalize_jid(&group.id.to_string())],
+                        name: subject,
+                        priority: 2,
+                    })
+                })
+                .collect();
+            if !names.is_empty() {
+                emit(&tx, &ctx, BackendEvent::ContactNames(names));
+            }
+        }
+        Err(err) => eprintln!("RustWA: group list failed: {err}"),
     }
 
     // Resolve phone/LID aliases and verified business names for direct chats.
@@ -1588,6 +1694,97 @@ async fn sync_contacts(
         tokio::time::sleep(Duration::from_millis(140)).await;
     }
     emit(&tx, &ctx, BackendEvent::ContactsDone);
+}
+
+/// Look up WhatsApp user info for LID chats/senders and publish aliases and names.
+async fn resolve_lid_contacts(
+    client: Arc<Client>,
+    tx: Sender<BackendEvent>,
+    ctx: egui::Context,
+    raw_jids: Vec<String>,
+    hint: Option<String>,
+) {
+    let mut jids: Vec<Jid> = Vec::new();
+    for raw in raw_jids {
+        if let Ok(jid) = raw.parse::<Jid>() {
+            if !jids.contains(&jid) {
+                jids.push(jid);
+            }
+        }
+    }
+    for chunk in jids.chunks(40) {
+        let Ok(info) = client.contacts().get_user_info(chunk).await else {
+            return;
+        };
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        let mut names: Vec<ContactNameRecord> = Vec::new();
+        for (jid, user) in info {
+            let query = normalize_jid(&jid.to_string());
+            let pn = user
+                .pn_jid
+                .as_ref()
+                .map(|j| normalize_jid(&j.to_string()))
+                .filter(|s| !s.is_empty());
+            let lid = user
+                .lid
+                .as_ref()
+                .map(|j| normalize_jid(&j.to_string()))
+                .filter(|s| !s.is_empty());
+            let mut all = Vec::new();
+            push_jid(&mut all, &query);
+            if let Some(pn) = pn.as_deref() {
+                push_jid(&mut all, pn);
+            }
+            if let Some(lid) = lid.as_deref() {
+                push_jid(&mut all, lid);
+            }
+            if let (Some(pn), Some(lid)) = (pn.as_deref(), lid.as_deref()) {
+                pairs.push((pn.to_string(), lid.to_string()));
+            }
+            let verified = user
+                .verified_name
+                .as_ref()
+                .and_then(|verified| verified.name.as_deref())
+                .map(str::trim)
+                .filter(|name| !name.is_empty());
+            let (name, priority) = match verified {
+                Some(name) => (Some(name.to_string()), 2u8),
+                None => (
+                    hint.clone()
+                        .filter(|name| !name.trim().is_empty() && !is_phone_name(name)),
+                    1u8,
+                ),
+            };
+            if let Some(name) = name {
+                names.push(ContactNameRecord {
+                    jids: all,
+                    name,
+                    priority,
+                });
+            }
+            if let Some(status) = user
+                .status
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                emit(
+                    &tx,
+                    &ctx,
+                    BackendEvent::ContactAbout {
+                        chat_id: query,
+                        about: status.to_string(),
+                    },
+                );
+            }
+        }
+        if !pairs.is_empty() {
+            emit(&tx, &ctx, BackendEvent::ContactAliases(pairs));
+        }
+        if !names.is_empty() {
+            emit(&tx, &ctx, BackendEvent::ContactNames(names));
+        }
+    }
 }
 
 async fn refresh_single_avatar(
@@ -1792,6 +1989,8 @@ fn extract_body(message: &wa::Message) -> Option<(MediaKind, Option<MediaPayload
     let base = message.get_base_message();
     // Protocol noise and reactions must not appear as "message not shown" bubbles.
     if base.protocol_message.as_option().is_some()
+        || base.pin_in_chat_message.as_option().is_some()
+        || base.keep_in_chat_message.as_option().is_some()
         || base.reaction_message.as_option().is_some()
         || base.enc_reaction_message.as_option().is_some()
         || base.poll_update_message.as_option().is_some()
@@ -1810,11 +2009,11 @@ fn extract_body(message: &wa::Message) -> Option<(MediaKind, Option<MediaPayload
         );
         let video = call.is_video.unwrap_or(false);
         let text = if missed {
-            "Missed call"
+            "📵 Missed call"
         } else if video {
-            "Video call"
+            "📹 Video call"
         } else {
-            "Call"
+            "📞 Call"
         };
         return Some((MediaKind::Text, None, text.to_string()));
     }
@@ -1968,6 +2167,35 @@ fn extract_body(message: &wa::Message) -> Option<(MediaKind, Option<MediaPayload
             return Some((MediaKind::Text, None, caption.to_string()));
         }
     }
+    // Unwrap common containers so their content is shown instead of a placeholder.
+    if let Some(edited) = base.edited_message.as_option() {
+        if let Some(inner) = edited.message.as_option() {
+            if let Some(found) = extract_body(inner) {
+                return Some(found);
+            }
+        }
+    }
+    if let Some(poll) = base.poll_creation_message.as_option() {
+        let name = poll.name.clone().unwrap_or_default();
+        let text = if name.trim().is_empty() {
+            "Poll".to_string()
+        } else {
+            format!("Poll: {name}")
+        };
+        return Some((MediaKind::Text, None, text));
+    }
+    if let Some(event) = base.event_message.as_option() {
+        let name = event.name.clone().unwrap_or_default();
+        let text = if name.trim().is_empty() {
+            "Event".to_string()
+        } else {
+            format!("Event: {name}")
+        };
+        return Some((MediaKind::Text, None, text));
+    }
+    if base.live_location_message.as_option().is_some() {
+        return Some((MediaKind::Text, None, "Live location".to_string()));
+    }
     if base.location_message.as_option().is_some() {
         return Some((MediaKind::Text, None, "Location".to_string()));
     }
@@ -1979,7 +2207,7 @@ fn extract_body(message: &wa::Message) -> Option<(MediaKind, Option<MediaPayload
     Some((
         MediaKind::Text,
         None,
-        "Message not shown in this version".to_string(),
+        "Message not supported".to_string(),
     ))
 }
 
