@@ -117,7 +117,8 @@ cargo build --release
 Build the `.deb` from a Linux release binary:
 
 ```bash
-python3 packaging/build_deb.py --binary target/release/rustwa
+rustc -O --edition 2021 packaging/build_deb.rs -o target/build_deb
+target/build_deb --binary target/release/rustwa
 # output: dist/rustwa_0.2.0_amd64.deb
 ```
 
@@ -227,6 +228,7 @@ welcome screen; locally stored chat history stays on the computer.
 | `src/model.rs` | Shared data types and formatting helpers. |
 | `src/i18n.rs` | Interface translations (English, Italian, French, German, Russian). |
 | `src/update.rs` | GitHub release check, download, and Windows self-replace. |
+| `packaging/build_deb.rs` | Rust tool that builds the Linux `.deb` package. |
 | `src/demo.rs` | Demo chats and scripted replies. |
 | `src/theme.rs` | Light/dark palettes and font setup. |
 | `assets/NotoEmoji.ttf` | Bundled monochrome emoji font (SIL OFL 1.1). |
